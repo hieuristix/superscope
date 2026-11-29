@@ -26,9 +26,6 @@ struct Discovery {
     // announce this satellite to the constellation
     void broadcast_join();
 
-    // send the current membership list unicast to one target
-    void send_view(const Endpoint& target, const std::vector<NodeInfo>& members);
-
     // broadcast the current membership list to all satellites
     void broadcast_view(const std::vector<NodeInfo>& members);
 

@@ -110,7 +110,11 @@ Socket Socket::mcast_recv(const std::string& group, uint16_t port) {
 #ifdef SO_REUSEPORT
     set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
 #endif
-    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons(port);
+    sockaddr_in a = {
+        .sin_family = AF_INET,
+        .sin_port   = htons(port),
+        .sin_addr   = {.s_addr = INADDR_ANY},
+    };
     if (bind(fd, (sockaddr*)&a, sizeof(a)) < 0)
         throw std::runtime_error("bind failed port " + std::to_string(port));
     ip_mreq m{};

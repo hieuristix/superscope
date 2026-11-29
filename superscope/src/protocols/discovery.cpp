@@ -83,11 +83,6 @@ void Discovery::broadcast_join() {
     udp_broadcast_both(m_sock, make_pkt(MsgType::DiscoveryJoin, m_id, &p, sizeof(p)));
 }
 
-void Discovery::send_view(const Endpoint& target, const std::vector<NodeInfo>& members) {
-    auto payload = encode_view_payload(members);
-    udp_send(m_sock, make_pkt(MsgType::SwarmView, m_id, payload.data(), payload.size()), target.ip, target.port);
-}
-
 void Discovery::broadcast_view(const std::vector<NodeInfo>& members) {
     auto payload = encode_view_payload(members);
     udp_broadcast_both(m_sock, make_pkt(MsgType::SwarmView, m_id, payload.data(), payload.size()));

@@ -44,8 +44,6 @@ std::optional<Endpoint> RingTopology::next_hop() const {
     return m_info.at(m_order[(i + 1) % m_order.size()]).tcp;
 }
 
-std::optional<Endpoint> RingTopology::upstream_hop() const { return next_hop(); }
-
 std::vector<NodeInfo> RingTopology::peers() const {
     std::lock_guard<std::mutex> lk(m_mtx);
     std::vector<NodeInfo> out;

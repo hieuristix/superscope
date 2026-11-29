@@ -2,6 +2,9 @@
 #include "network/types.h"
 #include <cstddef>
 #include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <vector>
 
 namespace ss {
@@ -34,6 +37,7 @@ std::vector<uint8_t> encode_tile(const Tile& t);
 bool decode_tile(const uint8_t* data, size_t len, Tile& out);
 
 // tile aggregation across the swarm
+// this perform reduction on its children where the pixel values
 struct Aggregator {
     // send a tile to another node's tcp endpoint
     using SendTileFn    = std::function<void(const Endpoint&, const Tile&)>;
