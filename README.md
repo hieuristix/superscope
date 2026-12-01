@@ -22,32 +22,81 @@ If you already clone but not recursively, you can run:
 git submodule update --init --recursive
 ```
 
-We use justfile script to simply the compilation. To compile either `viewer` or
-`superscope`, you can run
+We use justfile script to simply the compilation. To compile any target, run
 ```
 just compile <target>
 ```
-where `<target>` can be replaced with `viewer` or `superscope`.
+where `<target>` can be replaced with `viewer`, `superscope`, `server`,
+`client`, or `launcher`.
 
-Similarly, to run either the `viewer` or `superscope`, you can run:
+To run an already-built target (for example `viewer` or `client`), run:
 ```
 just run <target>
 ```
 
-To setup the container run (this is for MacOS only)
+## Running
+
+### macOS (Apple container)
 ```
 brew install container
 container system start
 just build container
 
-# running sattelite server
+# running a satellite server
 just run container <name> <id>
 
 # or using the launcher
 just run launcher
->13  # this will now launch 13 satellite container
-
+>13  # this will now launch 13 satellite containers
 ```
+
+### Fedora Linux (Podman)
+The justfile selects Podman automatically on Linux, so the same recipes work:
+```
+just build container
+
+just run container sat-1 1
+just run container sat-2 2
+
+# or start several at once
+just run launcher
+>2
+
+just run container_client
+
+# stop the swarm
+just kill all server
+```
+The recipes add the `:z` SELinux label and the `--network podman` bridge that
+Podman needs. Without the bridge, rootless Podman's default `pasta` network
+isolates the containers and they cannot discover each other.
+`podman logs sat-1` shows the elected role, and the client REPL can query
+`leader`, `swarm`, `queue`, and `capture`.
+
+#### LAN communication between machines
+Bridge-mode container addresses (`10.88.0.0/16`) are private to each host. To
+make a satellite reachable from another machine, run it with host networking:
+```
+podman run -d --name sat-lan --network host -v "$PWD:/src:z" superscope-dev \
+  /src/build-linux/superscope/server --id 1
+podman logs sat-lan   # running at <host LAN IP>:10000
+```
+Host-network satellites bind port 10000 on the host itself, so this mode runs
+one satellite per machine; use the bridge mode above for many satellites on one
+machine. Discovery uses UDP broadcast/multicast on port 9000, so both machines
+must be on the same LAN. Fedora Workstation's default firewalld zone already
+allows ports 1025-65535; on a restrictive zone open the ports the protocol uses:
+```
+sudo firewall-cmd --permanent \
+  --add-port=8000/tcp --add-port=9000/udp --add-port=10000/tcp \
+  --add-port=11000/udp --add-port=12000/udp --add-port=13000/tcp
+sudo firewall-cmd --reload
+```
+Apple's `container` network is NAT-only: each container gets an address in
+`192.168.64.0/24` and there is no host-network mode, so macOS containers can
+only talk to other containers on the same Mac. For a Fedora↔macOS swarm on the
+same LAN, the macOS side has to run outside Apple containers — build `server`
+and `client` natively with `-DSS_NET_ONLY=ON`.
 
 ## Architecture
 
