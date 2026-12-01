@@ -1,11 +1,12 @@
 #pragma once
-#include "network/types.h"
 #include <cstddef>
 #include <functional>
-#include <map>
 #include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <vector>
+#include "network/topology.h"
+#include "network/types.h"
 
 namespace ss {
 
@@ -40,7 +41,7 @@ bool decode_tile(const uint8_t* data, size_t len, Tile& out);
 // this perform reduction on its children where the pixel values
 struct Aggregator {
     // send a tile to another node's tcp endpoint
-    using SendTileFn    = std::function<void(const Endpoint&, const Tile&)>;
+    using SendTileFn = std::function<void(const Endpoint&, const Tile&)>;
 
     // invoked when a final aggregated result is ready locally
     using OnResultReady = std::function<void(const Tile&)>;
@@ -57,7 +58,22 @@ struct Aggregator {
     // update routing info when swarm membership or leader changes
     void update_topology(const std::vector<NodeInfo>& members, NodeId leader_id);
 
-private:
+ private:
+    // the collection of tiles received from children plus local tile
+    struct Epoch {
+        std::optional<Tile>              local;
+        std::unordered_map<NodeId, Tile> received;
+    };
+
+    // reduce and forward resulting tile to parent
+    void try_flush(SeqNum seq);
+
+    // merge tiles together using weighted average
+    static Tile reduce_tiles(const Tile& a, const Tile& b);
+
+    // resolve tile tcp endpoint
+    static Endpoint tile_endpoint(const NodeInfo& info);
+
     // unique id of the local satellite
     NodeId m_local_id;
 
@@ -68,10 +84,13 @@ private:
     OnResultReady m_on_ready;
 
     // latest known swarm members
-    std::vector<NodeInfo> m_members;
+    BinaryTreeTopology m_topo;
 
-    // current leader node id
-    NodeId m_leader_id{0};
+    // buffer for capture epochs
+    std::unordered_map<SeqNum, EpochState> m_epochs;
+
+    // m_epochs' lock
+    std::mutex m_mtx;
 };
 
-} // namespace ss
+}  // namespace ss
