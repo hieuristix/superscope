@@ -51,9 +51,9 @@ private:
 };
 
 // binary heap tree rooted at m_root_id (index 0), remaining nodes sorted by id
-struct BinaryTreeTopology {
+struct BinaryHeapTopology {
     // create a binary tree view centered on local_id
-    explicit BinaryTreeTopology(NodeId local_id);
+    explicit BinaryHeapTopology(NodeId local_id);
 
     // set which node id is the root (leader) at index 0
     void set_root(NodeId root_id);
@@ -83,11 +83,8 @@ private:
     // rebuild m_order with m_root_id at index 0 and remaining ids sorted
     void rebuild();
 
-    // find the index of m_local_id in m_order (-1 if absent)
-    int local_index() const;
-
     // id of the local satellite
-    NodeId m_local_id;
+    NodeId m_local_id{-1};
 
     // id of the tree root (leader)
     NodeId m_root_id{0};

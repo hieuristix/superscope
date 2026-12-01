@@ -1,3 +1,6 @@
 BasedOnStyle: Chromium
 ColumnLimit: 80
 AllowShortIfStatementsOnASingleLine: WithoutElse
+AlignConsecutiveAssignments: Consecutive
+AlignConsecutiveDeclarations: Consecutive
+AlignConsecutiveMacros: Consecutive

@@ -69,4 +69,65 @@ std::vector<NodeInfo> RingTopology::all_members() const {
     return out;
 }
 
+BinaryHeapTopology::BinaryHeapTopology(NodeId local_id) : m_local_id(local_id) {}
+
+void BinaryHeapTopology::set_root(NodeId root_id) {
+    m_root_id = root_id;
+}
+
+void BinaryHeapTopology::add_member(const NodeInfo& info) {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    if (m_root_id == root_id) return;
+    m_root_id = root_id;
+    rebuild();
+}
+
+void BinaryHeapTopology::remove_member(NodeId id) {
+    // TODO
+}
+
+void BinaryHeapTopology::set_members(const std::vector<NodeInfo>& members) {
+    // TODO
+}
+
+std::optional<NodeInfo> BinaryHeapTopology::parent() const {
+    if m_local_id == 0:
+      return std::nullopt;
+    return
+}
+
+std::vector<NodeInfo> BinaryHeapTopology::children() const {
+    // TODO
+    return {};
+}
+
+std::vector<NodeId> BinaryHeapTopology::all_ids() const {
+    // TODO
+    return {};
+}
+
+std::vector<NodeInfo> BinaryHeapTopology::all_members() const {
+    // TODO
+    return {};
+}
+
+void BinaryHeapTopology::rebuild() {
+    m_order.clear();
+    m_order.reserve(m_info.size());
+
+    const bool has_root = m_info.count(m_root_id) > 0;
+    if (has_root) m_order.push_back(m_root_id);
+    for (const auto& [id, _] : m_info)
+        if (id != m_root_id) m_order.push_back(id);
+
+    std::sort(m_order.begin() + (has_root ? 1 : 0);, m_order.end());
+
+
+}
+
+int BinaryHeapTopology::local_index() const {
+    // TODO
+    return -1;
+}
+
 } // namespace ss
