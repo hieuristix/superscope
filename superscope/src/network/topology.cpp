@@ -69,64 +69,49 @@ std::vector<NodeInfo> RingTopology::all_members() const {
     return out;
 }
 
-BinaryHeapTopology::BinaryHeapTopology(NodeId local_id) : m_local_id(local_id) {}
+BinaryTreeTopology::BinaryTreeTopology(NodeId local_id) : m_local_id(local_id) {}
 
-void BinaryHeapTopology::set_root(NodeId root_id) {
-    m_root_id = root_id;
-}
-
-void BinaryHeapTopology::add_member(const NodeInfo& info) {
+void BinaryTreeTopology::build(NodeId root_id, const std::vector<NodeInfo>& members) {
     std::lock_guard<std::mutex> lk(m_mtx);
-    if (m_root_id == root_id) return;
-    m_root_id = root_id;
-    rebuild();
+    m_nodes.clear();
+    m_nodes.reserve(members.size());
+    for (const auto& m : members)
+        if (m.id == root_id) m_nodes.push_back(m);
+    for (const auto& m : members)
+        if (m.id != root_id) m_nodes.push_back(m);
 }
 
-void BinaryHeapTopology::remove_member(NodeId id) {
-    // TODO
+void BinaryTreeTopology::set_tree(const std::vector<NodeInfo>& ordered) {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_nodes = ordered;
 }
 
-void BinaryHeapTopology::set_members(const std::vector<NodeInfo>& members) {
-    // TODO
+std::optional<NodeInfo> BinaryTreeTopology::parent() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    int i = local_index();
+    if (i <= 0) return std::nullopt;
+    return m_nodes[(i - 1) / 2];
 }
 
-std::optional<NodeInfo> BinaryHeapTopology::parent() const {
-    if m_local_id == 0:
-      return std::nullopt;
-    return
+std::vector<NodeInfo> BinaryTreeTopology::children() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    std::vector<NodeInfo> out;
+    int i = local_index();
+    if (i < 0) return out;
+    int n = (int)m_nodes.size();
+    if (2 * i + 1 < n) out.push_back(m_nodes[2 * i + 1]);
+    if (2 * i + 2 < n) out.push_back(m_nodes[2 * i + 2]);
+    return out;
 }
 
-std::vector<NodeInfo> BinaryHeapTopology::children() const {
-    // TODO
-    return {};
+std::vector<NodeInfo> BinaryTreeTopology::all_members() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    return m_nodes;
 }
 
-std::vector<NodeId> BinaryHeapTopology::all_ids() const {
-    // TODO
-    return {};
-}
-
-std::vector<NodeInfo> BinaryHeapTopology::all_members() const {
-    // TODO
-    return {};
-}
-
-void BinaryHeapTopology::rebuild() {
-    m_order.clear();
-    m_order.reserve(m_info.size());
-
-    const bool has_root = m_info.count(m_root_id) > 0;
-    if (has_root) m_order.push_back(m_root_id);
-    for (const auto& [id, _] : m_info)
-        if (id != m_root_id) m_order.push_back(id);
-
-    std::sort(m_order.begin() + (has_root ? 1 : 0);, m_order.end());
-
-
-}
-
-int BinaryHeapTopology::local_index() const {
-    // TODO
+int BinaryTreeTopology::local_index() const {
+    for (int i = 0; i < (int)m_nodes.size(); ++i)
+        if (m_nodes[i].id == m_local_id) return i;
     return -1;
 }
 

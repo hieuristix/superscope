@@ -50,22 +50,16 @@ private:
     mutable std::mutex m_mtx;
 };
 
-// binary heap tree rooted at m_root_id (index 0), remaining nodes sorted by id
-struct BinaryHeapTopology {
+// complete binary tree stored in a flat array (index 0 is the leader)
+struct BinaryTreeTopology {
     // create a binary tree view centered on local_id
-    explicit BinaryHeapTopology(NodeId local_id);
+    explicit BinaryTreeTopology(NodeId local_id);
 
-    // set which node id is the root (leader) at index 0
-    void set_root(NodeId root_id);
+    // build tree with root_id at index 0 and all other members after it
+    void build(NodeId root_id, const std::vector<NodeInfo>& members);
 
-    // insert a member and rebuild the tree order
-    void add_member(const NodeInfo& info);
-
-    // remove a member and rebuild the tree order
-    void remove_member(NodeId id);
-
-    // replace all members and rebuild the tree order
-    void set_members(const std::vector<NodeInfo>& members);
+    // adopt a pre-built tree broadcast from the leader as-is
+    void set_tree(const std::vector<NodeInfo>& ordered);
 
     // return parent node info, or nullopt if this node is the root
     std::optional<NodeInfo> parent() const;
@@ -73,27 +67,18 @@ struct BinaryHeapTopology {
     // return 0, 1, or 2 child nodes of this node
     std::vector<NodeInfo> children() const;
 
-    // return all member ids in heap order
-    std::vector<NodeId> all_ids() const;
-
-    // return all member node info in heap order
+    // return all members in level-order (index 0 is root)
     std::vector<NodeInfo> all_members() const;
 
 private:
-    // rebuild m_order with m_root_id at index 0 and remaining ids sorted
-    void rebuild();
+    // find the index of this node in m_nodes (-1 if absent)
+    int local_index() const;
 
     // id of the local satellite
-    NodeId m_local_id{-1};
+    NodeId m_local_id{0};
 
-    // id of the tree root (leader)
-    NodeId m_root_id{0};
-
-    // heap-ordered active member ids (index 0 is root)
-    std::vector<NodeId> m_order;
-
-    // lookup table from node id to full endpoints
-    std::unordered_map<NodeId, NodeInfo> m_info;
+    // level-order binary tree array (index 0 is root)
+    std::vector<NodeInfo> m_nodes;
 
     // guards concurrent access across server threads
     mutable std::mutex m_mtx;
