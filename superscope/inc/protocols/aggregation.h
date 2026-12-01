@@ -19,6 +19,7 @@ struct Tile {
     uint64_t seq{0};
 
     // number of satellites already merged into this tile
+    // this is needed to compute the weight during merging
     uint32_t hops{0};
 
     // tile width in pixels
