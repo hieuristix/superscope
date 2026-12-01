@@ -21,7 +21,8 @@ void RingTopology::remove_member(NodeId id) {
 
 void RingTopology::set_members(const std::vector<NodeInfo>& members) {
     std::lock_guard<std::mutex> lk(m_mtx);
-    m_order.clear(); m_info.clear();
+    m_order.clear();
+    m_info.clear();
     for (const auto& m : members) {
         if (m_info.count(m.id)) continue;
         m_info[m.id] = m;
@@ -63,9 +64,11 @@ std::vector<NodeId> RingTopology::all_ids() const {
 
 std::vector<NodeInfo> RingTopology::all_members() const {
     std::lock_guard<std::mutex> lk(m_mtx);
+
     std::vector<NodeInfo> out;
     out.reserve(m_order.size());
-    for (NodeId id : m_order) out.push_back(m_info.at(id));
+    for (NodeId id : m_order)
+        out.push_back(m_info.at(id));
     return out;
 }
 
@@ -88,6 +91,7 @@ void BinaryTreeTopology::set_tree(const std::vector<NodeInfo>& ordered) {
 
 std::optional<NodeInfo> BinaryTreeTopology::parent() const {
     std::lock_guard<std::mutex> lk(m_mtx);
+
     int i = local_index();
     if (i <= 0) return std::nullopt;
     return m_nodes[(i - 1) / 2];
@@ -115,4 +119,4 @@ int BinaryTreeTopology::local_index() const {
     return -1;
 }
 
-} // namespace ss
+}  // namespace ss
