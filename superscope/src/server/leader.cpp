@@ -27,6 +27,7 @@ void LeaderCtx::start() {
 void LeaderCtx::stop() {
     m_running = false;
     m_queue_cv.notify_all();
+    m_tiles_cv.notify_all();
     m_srv_sock.close();
     if (m_accept_thr.joinable()) m_accept_thr.join();
 }
@@ -67,8 +68,11 @@ void LeaderCtx::issue_capture() {
 }
 
 void LeaderCtx::on_final_tile(const Tile& t) {
-    std::lock_guard<std::mutex> lk(m_tiles_mtx);
-    m_tiles[t.seq] = t;
+    {
+        std::lock_guard<std::mutex> lk(m_tiles_mtx);
+        m_tiles[t.seq] = t;
+    }
+    m_tiles_cv.notify_all();
 }
 
 QueueStatusPayload LeaderCtx::queue_status(NodeId client_id) {
@@ -164,19 +168,19 @@ void LeaderCtx::handle_client(int fd) {
 
     if (m_running) {
         issue_capture();
-        SeqNum last = m_seq.current_seq() - 1;
-        for (int i = 0; i < 60 && m_running; ++i) {
-            {
-                std::lock_guard<std::mutex> lk(m_tiles_mtx);
-                auto                        it = m_tiles.find(last);
-                if (it != m_tiles.end()) {
-                    auto buf = Stitcher::to_buffer(it->second);
-                    send_framed(fd, buf);
-                    break;
-                }
+        SeqNum              last = m_seq.current_seq() - 1;
+        std::optional<Tile> ready;
+        {
+            std::unique_lock<std::mutex> lk(m_tiles_mtx);
+            m_tiles_cv.wait_for(lk, std::chrono::seconds(30), [&]() {
+                return !m_running || m_tiles.count(last) > 0;
+            });
+            if (auto it = m_tiles.find(last); it != m_tiles.end()) {
+                ready = std::move(it->second);
+                m_tiles.erase(it);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
+        if (ready) send_framed(fd, Stitcher::to_buffer(*ready));
     }
 
     {

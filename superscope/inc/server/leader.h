@@ -79,6 +79,9 @@ struct LeaderCtx {
     // guards concurrent access to m_tiles
     std::mutex m_tiles_mtx;
 
+    // wakes waiting client thread as soon as its final tile arrives
+    std::condition_variable m_tiles_cv;
+
     // fifo queue of client ids waiting for capture jobs
     std::deque<NodeId> m_job_queue;
 
