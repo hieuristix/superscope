@@ -137,7 +137,6 @@ void Sequencer::broadcast_sync() {
 void Sequencer::on_packet(const uint8_t* data, size_t len){
     PacketHeader h{};
     if(!decode_header(data, len, h)) return;
-    if(h.sender_id == m_local_id) return;
     if(len < sizeof(PacketHeader) + sizeof(SeqPayload) || h.payload_len < sizeof(SeqPayload)) return;
 
     SeqNum seq = get_u64(data + sizeof(PacketHeader));
@@ -158,7 +157,8 @@ void Sequencer::on_packet(const uint8_t* data, size_t len){
             SS_SERVER_WARN(m_local_id, "no history for seq={} requested by node={}", seq, h.sender_id);
         }
     } else if(h.type == MsgType::SeqAck){
-        // Get latest received packet of the sender
+        // Get latest received packet of the sender (never our own ack)
+        if(h.sender_id == m_local_id) return;
         std::lock_guard<std::mutex> lk(m_mtx);
         m_worker_acks[h.sender_id] = std::max(m_worker_acks[h.sender_id], seq);
         prune_history_locked();
@@ -238,25 +238,199 @@ void Sequencer::recv_loop(){
     }
 }
 
-HoldBackQueue::HoldBackQueue(SeqNum first, NackFn nack, DeliverFn deliver)
-    : m_expected(first), m_nack(std::move(nack)), m_deliver(std::move(deliver)) {}
-
-void HoldBackQueue::insert(SeqNum seq, std::vector<uint8_t> payload) {
-    std::lock_guard<std::mutex> lk(m_mtx);
-    if (seq < m_expected) return;
-    m_buf[seq] = std::move(payload);
-    for (SeqNum gap = m_expected; gap < seq; ++gap)
-        if (!m_buf.count(gap) && m_nack) m_nack(gap);
-    drain();
+std::vector<std::pair<SeqNum, std::vector<uint8_t>>> HoldBackQueue::drain_locked(){
+    std::vector<std::pair<SeqNum, std::vector<uint8_t>>> out;
+    while(true){
+        auto it = m_buf.find(m_expected);
+        if(it == m_buf.end()) break;
+        out.emplace_back(m_expected, std::move(it->second));
+        m_buf.erase(it);
+        m_last_nack.erase(m_expected);
+        ++m_expected;
+    }
+    return out;
 }
 
-void HoldBackQueue::drain() {
-    while (true) {
-        auto it = m_buf.find(m_expected);
-        if (it == m_buf.end()) break;
-        if (m_deliver) m_deliver(m_expected, it->second);
-        m_buf.erase(it);
-        ++m_expected;
+std::vector<std::vector<uint8_t>> HoldBackQueue::collect_nacks_locked(){
+    std::vector<std::vector<uint8_t>> out;
+    if(!m_synced || m_highest_seen < m_expected) return out;
+
+    auto now = std::chrono::steady_clock::now();
+    for(SeqNum gap = m_expected; gap <= m_highest_seen; ++gap){
+        if(m_buf.count(gap)) continue;
+
+        auto it = m_last_nack.find(gap);
+        if(it != m_last_nack.end() && now - it->second < std::chrono::milliseconds(200)) continue;
+        m_last_nack[gap] = now;
+
+        SeqPayload payload;
+        put_u64(gap, &payload.seq_num);
+        out.push_back(make_pkt(MsgType::RetransmitReq, m_local_id, &payload, sizeof(payload)));
+    }
+    return out;
+}
+
+// Constructors
+HoldBackQueue::HoldBackQueue(NodeId local_id, DeliverFn deliver)
+    : m_local_id(local_id)
+    , m_send([this](const std::vector<uint8_t>& pkt) { send_raw(pkt); })
+    , m_deliver(std::move(deliver)) {}
+
+HoldBackQueue::HoldBackQueue(NodeId local_id, SendFn send_fn, DeliverFn deliver)
+    : m_local_id(local_id)
+    , m_send(std::move(send_fn))
+    , m_deliver(std::move(deliver)) {}
+
+HoldBackQueue::~HoldBackQueue(){
+    stop();
+}
+
+SeqNum HoldBackQueue::expected_seq() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    return m_expected;
+}
+
+// Reset with new leader
+void HoldBackQueue::on_leader_changed(NodeId leader_id){
+    std::lock_guard<std::mutex> lk(m_mtx);
+    if(leader_id == m_leader_id) return;
+    m_leader_id = leader_id;
+    m_synced  = false;
+    m_expected = 1;
+    m_highest_seen = 0;
+    m_buf.clear();
+    m_last_nack.clear();
+}
+
+// Send the latest payload (with lock)
+void HoldBackQueue::broadcast_ack(){
+    std::vector<uint8_t> pkt;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        if(!m_synced) return;
+        SeqPayload payload;
+        put_u64(m_expected - 1, &payload.seq_num);
+        pkt = make_pkt(MsgType::SeqAck, m_local_id, &payload, sizeof(payload));
+    }
+    if(m_send) m_send(pkt);
+}
+
+// Send the retries
+void HoldBackQueue::retry_nacks(){
+    std::vector<std::vector<uint8_t>> nacks;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        nacks = collect_nacks_locked();
+    }
+    if(m_send)
+        for(const auto& pkt : nacks) m_send(pkt);
+}
+
+// Work with received packages
+void HoldBackQueue::on_packet(const uint8_t* data, size_t len){
+    PacketHeader h{};
+    // If no header
+    if(!decode_header(data, len, h)) return;
+
+    // Skip if failed
+    if(h.type == MsgType::CaptureCmd){
+        if(h.payload_len < sizeof(CapturePayload)) return;
+    } else if(h.type == MsgType::SeqSync){
+        if(h.payload_len < sizeof(SeqPayload)) return;
+    } else {
+        return;
+    }
+    if(len < sizeof(PacketHeader) + h.payload_len) return;
+
+    SeqNum seq = get_u64(data + sizeof(PacketHeader));
+    std::vector<uint8_t> pl(data + sizeof(PacketHeader),
+                            data + sizeof(PacketHeader) + h.payload_len);
+
+    std::vector<std::pair<SeqNum, std::vector<uint8_t>>> ready;
+    std::vector<std::vector<uint8_t>> nacks;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        if(m_leader_id == 0) m_leader_id = h.sender_id;
+        else if(h.sender_id != m_leader_id) return;
+
+        if(h.type == MsgType::CaptureCmd){
+            if(seq < m_expected) return; // already delivered
+            m_synced = true;
+            m_highest_seen = std::max(m_highest_seen, seq);
+            m_buf[seq] = std::move(pl);
+            ready = drain_locked();
+            nacks = collect_nacks_locked();
+        } else {
+            if(!m_synced){
+                // late joiner should adopt the leader's latest issued seq
+                m_synced = true;
+                m_expected  = std::max(m_expected, seq + 1);
+                m_highest_seen = std::max(m_highest_seen, seq);
+                std::erase_if(m_buf, [&](const auto& kv) { return kv.first < m_expected; });
+            } else {
+                // the leader issued up to seq, so nack anything missing
+                m_highest_seen = std::max(m_highest_seen, seq);
+                nacks          = collect_nacks_locked();
+            }
+        }
+    }
+
+    if(m_deliver)
+        for(auto& [s, p] : ready) m_deliver(s, p);
+    if(m_send)
+        for(const auto& pkt : nacks) m_send(pkt);
+}
+
+void HoldBackQueue::start(const std::string& mcast_group, uint16_t mcast_port){
+    m_ip_group = mcast_group;
+    m_ip_group_port = mcast_port;
+    m_sock = make_mcast_socket(m_ip_group, m_ip_group_port);
+    m_running = true;
+    m_thr = std::thread(&HoldBackQueue::recv_loop, this);
+}
+
+void HoldBackQueue::stop(){
+    m_running = false;
+    if(m_thr.joinable()) m_thr.join();
+    m_sock.close();
+}
+
+// Raw send
+void HoldBackQueue::send_raw(const std::vector<uint8_t>& payload){
+    if(!m_sock.valid()) return;
+
+    sockaddr_in d{};
+    d.sin_family = AF_INET;
+    d.sin_port   = htons(m_ip_group_port);
+    inet_pton(AF_INET, m_ip_group.c_str(), &d.sin_addr);
+    sendto(m_sock.fd(), payload.data(), payload.size(), 0, (sockaddr*)&d, sizeof(d));
+}
+
+void HoldBackQueue::recv_loop(){
+    uint8_t buf[2048];
+    auto last_nack = std::chrono::steady_clock::now();
+    auto last_ack  = last_nack;
+
+    while(m_running){
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(m_sock.fd(), &rfds);
+        timeval tv{0, 100000};
+        if(select(m_sock.fd() + 1, &rfds, nullptr, nullptr, &tv) > 0){
+            ssize_t n = recv(m_sock.fd(), buf, sizeof(buf), 0);
+            if(n > 0) on_packet(buf, (size_t)n);
+        }
+
+        // Retry on timeout
+        auto now = std::chrono::steady_clock::now();
+        if(now - last_nack >= std::chrono::milliseconds(200)){
+            retry_nacks();
+            last_nack = now;
+        }
+        if(now - last_ack >= std::chrono::milliseconds(500)){
+            broadcast_ack();
+            last_ack = now;
+        }
     }
 }
 
