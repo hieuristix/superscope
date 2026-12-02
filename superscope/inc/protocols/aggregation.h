@@ -99,8 +99,8 @@ struct Aggregator {
     // send a framed tile over tcp to dst
     void send_tile(const Endpoint& dst, const Tile& tile);
 
-    // merge tiles together using weighted average
-    static Tile reduce_tiles(const Tile& a, const Tile& b);
+    // fold tile b into accumulator a in-place using weighted average
+    static void fold_left(Tile& a, const Tile& b);
 
     // resolve tile tcp endpoint
     static Endpoint tile_endpoint(const NodeInfo& info);
