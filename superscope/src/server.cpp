@@ -301,13 +301,15 @@ void ServerNode::start() {
 
 void ServerNode::stop() {
     m_running = false;
+
+    if (m_fd) m_fd->stop();
+
     m_elec_srv.close();
     if (m_boot_thr.joinable()) m_boot_thr.join();
     if (m_disc_thr.joinable()) m_disc_thr.join();
     if (m_elec_thr.joinable()) m_elec_thr.join();
     if (m_leader) m_leader->stop();
     if (m_worker) m_worker->stop();
-    if (m_fd)     m_fd->stop();
 }
 
 bool ServerNode::add_member(const NodeInfo& info) {
@@ -386,7 +388,11 @@ void ServerNode::bootstrap_loop() {
 void ServerNode::transition(NodeState s) { m_state = s; }
 
 void ServerNode::become_leader() {
-    if (m_state == NodeState::Leader && m_leader) return;
+    if (m_leader) {
+        transition(NodeState::Leader);
+         m_leader->update_members(all_ids());
+         return;
+    }
     if (m_worker) { m_worker->stop(); m_worker.reset(); }
     transition(NodeState::Leader);
     uint16_t client_port = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kClientPort + m_id) : kClientPort;
@@ -434,11 +440,19 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
     }
 }
 
+
 void ServerNode::on_fail(NodeId dead) {
+    if (!m_running) return;
+
+    SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
+
     remove_member(dead);
-    sync_protocols();
     transition(NodeState::Electing);
-    m_elec->start_election();
+    sync_protocols();
+
+    if (m_state == NodeState::Electing) {
+        m_elec->start_election();
+    }
 }
 
 void ServerNode::on_elected(NodeId leader) {

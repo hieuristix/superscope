@@ -1,6 +1,13 @@
 #pragma once
 #include "network/types.h"
+#include "network/socket.h"
+
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
@@ -31,15 +38,36 @@ struct FailureDetector {
 private:
     // unique id of the local satellite
     NodeId m_local_id;
+    using Clock = std::chrono::steady_clock;
 
+    struct PeerState {
+        NodeInfo info;
+        Clock::time_point last_seen;
+        bool failed{false};
+    };
+
+    void monitor_loop();
+    void send_heartbeats();
+    void receive_heartbeats();
+    void check_failures();
     // local endpoint for liveness traffic
     Endpoint m_bind_ep;
 
     // callback invoked when a peer fails
     OnNodeFailed m_on_fail;
 
-    // current set of monitored peers
-    std::vector<NodeInfo> m_peers;
+    // heartbeat communication socket
+    Socket m_socket;
+
+    // background monitoring
+    std::atomic<bool> m_running{false};
+    std::thread m_thread;
+
+    // peer liveness information
+    std::unordered_map<NodeId, PeerState> m_peers;
+
+    // protect concurrent access to peer state
+    mutable std::mutex m_mtx;
 };
 
 } // namespace ss
