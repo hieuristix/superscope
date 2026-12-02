@@ -1,5 +1,11 @@
 #include "protocols/election.h"
+#include "network/framing.h"
+#include "network/messages.h"
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <chrono>
 #include <cstring>
 #include <optional>
 
@@ -37,11 +43,70 @@ bool parse_message(const std::vector<uint8_t>& payload,
 
 } // namespace
 
+Election::Election(NodeId local_id, OnLeaderElected on_elected)
+    : m_local_id(local_id)
+    , m_send([this](const Endpoint& dst, const std::vector<uint8_t>& msg) { send_msg(dst, msg); })
+    , m_on_elected(std::move(on_elected))
+    , m_ring(local_id) {}
+
 Election::Election(NodeId local_id, SendFn send_fn, OnLeaderElected on_elected)
     : m_local_id(local_id)
     , m_send(std::move(send_fn))
     , m_on_elected(std::move(on_elected))
     , m_ring(local_id) {}
+
+Election::~Election() { stop(); }
+
+void Election::start(uint16_t tcp_port) {
+    m_srv     = Socket::tcp_server(tcp_port);
+    m_running = true;
+    m_thr     = std::thread(&Election::recv_loop, this);
+}
+
+void Election::stop() {
+    m_running = false;
+    m_srv.close();
+    if (m_thr.joinable()) m_thr.join();
+}
+
+void Election::recv_loop() {
+    while (m_running) {
+        sockaddr_in pa{};
+        socklen_t   pl  = sizeof(pa);
+        int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
+        if (pfd < 0) break;
+        std::vector<uint8_t> frm;
+        if (recv_framed(pfd, frm)) {
+            PacketHeader h{};
+            if (decode_header(frm.data(), frm.size(), h) && h.type == MsgType::ElectionMsg) {
+                std::vector<uint8_t> payload(frm.begin() + sizeof(PacketHeader), frm.end());
+                on_message_lcr(payload);
+            }
+        }
+        ::close(pfd);
+    }
+}
+
+void Election::send_msg(const Endpoint& dst, const std::vector<uint8_t>& payload) {
+    PacketHeader h = {
+        .magic       = {'S', 'S'},
+        .type        = MsgType::ElectionMsg,
+        ._pad        = 0,
+        .sender_id   = m_local_id,
+        .payload_len = (uint32_t)payload.size(),
+    };
+    auto pkt = encode_header(h);
+    pkt.insert(pkt.end(), payload.begin(), payload.end());
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        try {
+            Socket c = Socket::tcp_client(dst.ip, dst.port);
+            if (send_framed(c.fd(), pkt)) return;
+        } catch (...) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+}
 
 void Election::reset() {
     std::lock_guard<std::mutex> lk(m_mtx);

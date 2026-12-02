@@ -18,7 +18,6 @@ enum class MsgType : uint8_t {
     RetransmitReq  = 9,
     TileChunk      = 10,
     JobRequest     = 11,
-    JobResult      = 12,
     QueueQuery     = 13,
     QueueStatus    = 14,
     SwarmQuery     = 15,

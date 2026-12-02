@@ -1,8 +1,8 @@
 #pragma once
 #include "network/types.h"
 #include <functional>
-#include <map>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
@@ -54,7 +54,7 @@ private:
     DeliverFn m_deliver;
 
     // out-of-order packets keyed by sequence number
-    std::map<SeqNum, std::vector<uint8_t>> m_buf;
+    std::unordered_map<SeqNum, std::vector<uint8_t>> m_buf;
 
     // guards concurrent inserts from network threads
     std::mutex m_mtx;

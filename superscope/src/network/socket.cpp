@@ -32,20 +32,22 @@ static void set_opt(int fd, int lvl, int opt, int val = 1) {
 Socket Socket::tcp_server(uint16_t port, int backlog) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
+    Socket s(fd);
     set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons(port);
     if (bind(fd, (sockaddr*)&a, sizeof(a)) < 0) throw std::runtime_error("bind failed port " + std::to_string(port));
     if (listen(fd, backlog) < 0) throw std::runtime_error("listen failed");
-    return Socket(fd);
+    return s;
 }
 
 Socket Socket::tcp_client(const std::string& ip, uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
+    Socket s(fd);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port);
     inet_pton(AF_INET, ip.c_str(), &a.sin_addr);
     if (connect(fd, (sockaddr*)&a, sizeof(a)) < 0) throw std::runtime_error("connect failed to " + ip);
-    return Socket(fd);
+    return s;
 }
 
 Socket Socket::udp_sender() {
@@ -64,6 +66,7 @@ Socket Socket::udp_broadcast() {
 Socket Socket::udp_listener(uint16_t port, bool broadcast) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
+    Socket s(fd);
     set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
 #ifdef SO_REUSEPORT
     set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
@@ -71,7 +74,7 @@ Socket Socket::udp_listener(uint16_t port, bool broadcast) {
     if (broadcast) set_opt(fd, SOL_SOCKET, SO_BROADCAST);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons(port);
     if (bind(fd, (sockaddr*)&a, sizeof(a)) < 0) throw std::runtime_error("bind failed port " + std::to_string(port));
-    return Socket(fd);
+    return s;
 }
 
 std::string detect_local_ipv4() {
@@ -106,11 +109,16 @@ Socket Socket::mcast_sender(const std::string&, uint8_t ttl) {
 Socket Socket::mcast_recv(const std::string& group, uint16_t port) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
+    Socket s(fd);
     set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
 #ifdef SO_REUSEPORT
     set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
 #endif
-    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons(port);
+    sockaddr_in a = {
+        .sin_family = AF_INET,
+        .sin_port   = htons(port),
+        .sin_addr   = {.s_addr = INADDR_ANY},
+    };
     if (bind(fd, (sockaddr*)&a, sizeof(a)) < 0)
         throw std::runtime_error("bind failed port " + std::to_string(port));
     ip_mreq m{};
@@ -121,7 +129,7 @@ Socket Socket::mcast_recv(const std::string& group, uint16_t port) {
         if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof(m)) < 0)
             throw std::runtime_error("IP_ADD_MEMBERSHIP failed");
     }
-    return Socket(fd);
+    return s;
 }
 
 } // namespace ss
