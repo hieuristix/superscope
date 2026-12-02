@@ -1,10 +1,8 @@
 #include "server/leader.h"
-#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <chrono>
-#include <cstring>
 #include "network/framing.h"
 #include "stitcher.h"
 
@@ -14,13 +12,14 @@ LeaderCtx::LeaderCtx(NodeId id, uint16_t cp, const std::string& mg, uint16_t mp)
     : m_id(id),
       m_mcast_group(mg),
       m_mcast_port(mp),
-      m_srv_sock(Socket::tcp_server(cp)),
-      m_mcast_sock(Socket::mcast_sender(mg)) {}
+      m_seq(id),
+      m_srv_sock(Socket::tcp_server(cp)) {}
 
 LeaderCtx::~LeaderCtx() { stop(); }
 
 void LeaderCtx::start() {
-    m_running    = true;
+    m_running = true;
+    m_seq.start(m_mcast_group, m_mcast_port);
     m_accept_thr = std::thread(&LeaderCtx::accept_loop, this);
 }
 
@@ -29,41 +28,17 @@ void LeaderCtx::stop() {
     m_queue_cv.notify_all();
     m_srv_sock.close();
     if (m_accept_thr.joinable()) m_accept_thr.join();
+    m_seq.stop();
 }
 
 void LeaderCtx::update_members(const std::vector<NodeId>& ids) {
     std::lock_guard<std::mutex> lk(m_members_mtx);
     m_member_ids = ids;
+    m_seq.update_members(ids);
 }
 
-void LeaderCtx::issue_capture() {
-    SeqNum         s   = m_seq.next_seq();
-    LogicalTs      t   = m_seq.next_ts();
-    CapturePayload p{};
-    uint32_t       shi = htonl((uint32_t)(s >> 32));
-    uint32_t       slo = htonl((uint32_t)(s & 0xFFFFFFFF));
-    uint32_t       thi = htonl((uint32_t)(t >> 32));
-    uint32_t       tlo = htonl((uint32_t)(t & 0xFFFFFFFF));
-    std::memcpy(&p.seq_num, &shi, 4);
-    std::memcpy((uint8_t*)&p.seq_num + 4, &slo, 4);
-    std::memcpy(&p.logical_ts, &thi, 4);
-    std::memcpy((uint8_t*)&p.logical_ts + 4, &tlo, 4);
-
-    PacketHeader h = {
-        .magic       = {'S', 'S'},
-        .type        = MsgType::CaptureCmd,
-        ._pad        = 0,
-        .sender_id   = m_id,
-        .payload_len = sizeof(p),
-    };
-    auto hb = encode_header(h);
-    hb.insert(hb.end(), (uint8_t*)&p, (uint8_t*)&p + sizeof(p));
-
-    sockaddr_in d{};
-    d.sin_family = AF_INET;
-    d.sin_port   = htons(m_mcast_port);
-    inet_pton(AF_INET, m_mcast_group.c_str(), &d.sin_addr);
-    sendto(m_mcast_sock.fd(), hb.data(), hb.size(), 0, (sockaddr*)&d, sizeof(d));
+SeqNum LeaderCtx::issue_capture() {
+    return m_seq.broadcast_capture();
 }
 
 void LeaderCtx::on_final_tile(const Tile& t) {
@@ -163,8 +138,7 @@ void LeaderCtx::handle_client(int fd) {
     }
 
     if (m_running) {
-        issue_capture();
-        SeqNum last = m_seq.current_seq() - 1;
+        SeqNum last = issue_capture();
         for (int i = 0; i < 60 && m_running; ++i) {
             {
                 std::lock_guard<std::mutex> lk(m_tiles_mtx);

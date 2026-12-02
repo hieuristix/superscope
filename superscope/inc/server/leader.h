@@ -33,8 +33,8 @@ struct LeaderCtx {
     // update active swarm member ids for client swarm queries
     void update_members(const std::vector<NodeId>& ids);
 
-    // stamp and multicast a new capture command to all workers
-    void issue_capture();
+    // stamp and multicast a new capture command to all workers, returns its seq
+    SeqNum issue_capture();
 
     // store a completed tile received from aggregation
     void on_final_tile(const Tile& t);
@@ -69,9 +69,6 @@ struct LeaderCtx {
 
     // listening tcp socket for incoming client connections
     Socket m_srv_sock;
-
-    // udp socket for sending multicast capture commands
-    Socket m_mcast_sock;
 
     // completed panorama tiles keyed by capture sequence number
     std::unordered_map<SeqNum, Tile> m_tiles;

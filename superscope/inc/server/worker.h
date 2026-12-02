@@ -1,9 +1,6 @@
 #pragma once
-#include <atomic>
 #include <string>
-#include <thread>
 #include <vector>
-#include "network/socket.h"
 #include "network/types.h"
 #include "protocols/aggregation.h"
 #include "protocols/sequencer.h"
@@ -22,19 +19,16 @@ struct WorkerCtx {
     // stop background threads and close sockets
     ~WorkerCtx();
 
-    // launch multicast capture loop and aggregator tile listener
+    // start multicast reception and aggregator tile listener
     void start();
 
-    // stop and join multicast capture loop and aggregator tile listener
+    // stop multicast reception and aggregator tile listener
     void stop();
 
-    // forward updated swarm membership and leader id to the aggregator
+    // forward updated swarm membership and leader id to the aggregator and hold-back queue
     void update_topology(const std::vector<NodeInfo>& members, NodeId leader_id);
 
  private:
-    // listen for multicast capture commands and feed them into m_hbq
-    void mcast_loop();
-
     // trigger local sensor capture when m_hbq delivers a command in order
     void on_capture(SeqNum seq, const std::vector<uint8_t>& payload);
 
@@ -61,15 +55,6 @@ struct WorkerCtx {
 
     // tile aggregator
     Aggregator m_agg;
-
-    // udp socket joined to the capture multicast group
-    Socket m_mcast_sock;
-
-    // flag controlling worker background loop
-    std::atomic<bool> m_running{false};
-
-    // background thread for multicast reception
-    std::thread m_mcast_thr;
 };
 
 }  // namespace ss
