@@ -18,11 +18,12 @@ enum class MsgType : uint8_t {
     RetransmitReq  = 9,
     TileChunk      = 10,
     JobRequest     = 11,
-    JobResult      = 12,
     QueueQuery     = 13,
     QueueStatus    = 14,
     SwarmQuery     = 15,
     SwarmStatus    = 16,
+    SeqSync        = 17,
+    SeqAck         = 18,
 };
 
 // fixed 12-byte header prepended to every packet
@@ -129,6 +130,15 @@ struct QueueStatusPayload {
 struct SwarmStatusPayload {
     // number of active servers in the swarm
     uint32_t size;
+};
+
+// Payload for retransmition request and ACK heartbeats
+struct SeqPayload {
+    // The package sequence number
+    // RetransmitReq : The sequence number requested
+    // SeqSync: The latest sequence number shared
+    // SeqAck: The biggest sequencial number delivered
+    uint64_t seq_num;
 };
 
 // serialize a packet header into network byte order

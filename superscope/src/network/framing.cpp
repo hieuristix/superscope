@@ -15,21 +15,6 @@ std::vector<uint8_t> frame(const std::vector<uint8_t>& payload) {
     return out;
 }
 
-void Unframer::append(const uint8_t* data, size_t len) {
-    m_buf.insert(m_buf.end(), data, data + len);
-}
-
-bool Unframer::pop(std::vector<uint8_t>& out) {
-    if (m_buf.size() < 4) return false;
-    uint32_t len_be;
-    std::memcpy(&len_be, m_buf.data(), 4);
-    uint32_t n = ntohl(len_be);
-    if (m_buf.size() < 4 + n) return false;
-    out.assign(m_buf.begin() + 4, m_buf.begin() + 4 + n);
-    m_buf.erase(m_buf.begin(), m_buf.begin() + 4 + n);
-    return true;
-}
-
 bool send_all(int fd, const uint8_t* data, size_t len) {
     size_t sent = 0;
     while (sent < len) {
