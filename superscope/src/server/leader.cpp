@@ -5,8 +5,8 @@
 #include <unistd.h>
 #include <chrono>
 #include <cstring>
+#include "imaging.h"
 #include "network/framing.h"
-#include "stitcher.h"
 
 namespace ss {
 
@@ -180,7 +180,14 @@ void LeaderCtx::handle_client(int fd) {
                 m_tiles.erase(it);
             }
         }
-        if (ready) send_framed(fd, Stitcher::to_buffer(*ready));
+        if (ready) {
+            Image img = {
+                .width  = ready->w,
+                .height = ready->h,
+                .buffer = std::move(ready->pixels),
+            };
+            send_framed(fd, encode_ppm(img));
+        }
     }
 
     {

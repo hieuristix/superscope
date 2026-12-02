@@ -153,6 +153,7 @@ void Aggregator::recv_loop() {
             if (!recv_framed(pfd, frm)) break;
             Tile t;
             if (decode_tile(frm.data(), frm.size(), t)) on_remote_tile(t.id, t);
+            SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, hops={})", t.id, t.seq, t.hops);
         }
         ::close(pfd);
     }
