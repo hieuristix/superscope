@@ -1,10 +1,13 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <vector>
+#include "network/socket.h"
 #include "network/topology.h"
 #include "network/types.h"
 
@@ -47,8 +50,20 @@ struct Aggregator {
     // invoked when a final aggregated result is ready locally
     using OnResultReady = std::function<void(const Tile&)>;
 
-    // initialize aggregator with local id and transport/result callbacks
+    // initialize aggregator with built-in tcp transport
+    Aggregator(NodeId local_id, OnResultReady on_ready);
+
+    // initialize aggregator with custom send callback (e.g. socketless unit tests)
     Aggregator(NodeId local_id, SendTileFn send_fn, OnResultReady on_ready);
+
+    // stop tile listener thread and close socket
+    ~Aggregator();
+
+    // bind tcp tile listener on tile_port and start receive thread
+    void start(uint16_t tile_port);
+
+    // stop tile receive loop and close listener socket
+    void stop();
 
     // submit a tile captured by this node's local sensor
     void submit_local(const Tile& tile);
@@ -66,8 +81,23 @@ struct Aggregator {
         std::unordered_map<NodeId, Tile> received;
     };
 
-    // reduce and forward resulting tile to parent
-    void try_flush(SeqNum seq);
+    // pending outgoing tile after releasing m_mtx
+    struct FlushResult {
+        std::optional<Endpoint> dst;
+        Tile                    tile;
+    };
+
+    // reduce and pop epoch if local and all child tiles have arrived (caller holds m_mtx)
+    std::optional<FlushResult> try_flush_locked(SeqNum seq);
+
+    // dispatch a completed flush result outside m_mtx
+    void dispatch_flush(const std::optional<FlushResult>& res);
+
+    // accept incoming tcp tile connections and feed them into on_remote_tile
+    void recv_loop();
+
+    // send a framed tile over tcp to dst
+    void send_tile(const Endpoint& dst, const Tile& tile);
 
     // merge tiles together using weighted average
     static Tile reduce_tiles(const Tile& a, const Tile& b);
@@ -88,10 +118,19 @@ struct Aggregator {
     BinaryTreeTopology m_topo;
 
     // buffer for capture epochs
-    std::unordered_map<SeqNum, EpochState> m_epochs;
+    std::unordered_map<SeqNum, Epoch> m_epochs;
 
     // m_epochs' lock
     std::mutex m_mtx;
+
+    // listening tcp socket for incoming tiles
+    Socket m_srv;
+
+    // flag controlling recv_loop
+    std::atomic<bool> m_running{false};
+
+    // background thread running recv_loop
+    std::thread m_thr;
 };
 
 }  // namespace ss

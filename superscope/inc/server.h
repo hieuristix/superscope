@@ -121,14 +121,8 @@ private:
     // listen for multicast capture commands and feed them into m_hbq
     void mcast_loop();
 
-    // accept incoming tcp tile connections and feed them into m_agg
-    void tile_recv_loop();
-
     // trigger local sensor capture when m_hbq delivers a command in order
     void on_capture(SeqNum seq, const std::vector<uint8_t>& payload);
-
-    // send a tile over tcp to the target peer endpoint chosen by m_agg
-    void send_tile(const Endpoint& dst, const Tile& t);
 
     // a unique id given by the launcher
     NodeId m_id;
@@ -157,14 +151,11 @@ private:
     // udp socket joined to the capture multicast group
     Socket m_mcast_sock;
 
-    // listening tcp socket for incoming tiles
-    Socket m_tile_srv;
-
     // flag controlling worker background loops
     std::atomic<bool> m_running{false};
 
-    // background threads for multicast reception and tile reception
-    std::thread m_mcast_thr, m_tile_thr;
+    // background thread for multicast reception
+    std::thread m_mcast_thr;
 };
 
 // top-level satellite node coordinating discovery, election, failure detection, and roles
@@ -226,15 +217,6 @@ private:
     // periodically retry discovery join or broadcast leader view
     void bootstrap_loop();
 
-    // continuously poll udp discovery packets
-    void disc_loop();
-
-    // accept incoming tcp election protocol messages
-    void elec_loop();
-
-    // send an opaque framed election message to a peer endpoint
-    void send_election_msg(const Endpoint& dst, const std::vector<uint8_t>& payload);
-
     // a unique id given by the launcher
     NodeId m_id;
 
@@ -274,14 +256,11 @@ private:
     // worker role context (active only when state is Worker)
     std::unique_ptr<WorkerCtx> m_worker;
 
-    // listening tcp socket for incoming election protocol messages
-    Socket m_elec_srv;
-
     // flag controlling node background loops
     std::atomic<bool> m_running{false};
 
-    // background threads for discovery, election, and bootstrap
-    std::thread m_disc_thr, m_elec_thr, m_boot_thr;
+    // background thread for bootstrap and recovery ticks
+    std::thread m_boot_thr;
 };
 
 } // namespace ss

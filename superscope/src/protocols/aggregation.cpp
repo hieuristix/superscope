@@ -1,6 +1,11 @@
 #include "protocols/aggregation.h"
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <cstring>
+#include "logger.h"
+#include "network/framing.h"
 #include "network/messages.h"
 
 namespace ss {
@@ -44,43 +49,70 @@ bool decode_tile(const uint8_t* data, size_t len, Tile& out) {
     return true;
 }
 
-Aggregator::Aggregator(NodeId local_id, SendTileFn send_fn, OnResultReady on_ready, )
+Aggregator::Aggregator(NodeId local_id, OnResultReady on_ready)
+    : m_local_id(local_id),
+      m_send([this](const Endpoint& dst, const Tile& t) { send_tile(dst, t); }),
+      m_on_ready(std::move(on_ready)),
+      m_topo(m_local_id) {}
+
+Aggregator::Aggregator(NodeId local_id, SendTileFn send_fn, OnResultReady on_ready)
     : m_local_id(local_id),
       m_send(std::move(send_fn)),
       m_on_ready(std::move(on_ready)),
       m_topo(m_local_id) {}
 
+Aggregator::~Aggregator() { stop(); }
+
+void Aggregator::start(uint16_t tile_port) {
+    m_srv     = Socket::tcp_server(tile_port);
+    m_running = true;
+    m_thr     = std::thread(&Aggregator::recv_loop, this);
+}
+
+void Aggregator::stop() {
+    m_running = false;
+    m_srv.close();
+    if (m_thr.joinable()) m_thr.join();
+}
+
 void Aggregator::submit_local(const Tile& tile) {
-    std::local_guard<std::mutex> lk(m_mtx);
-    m_epochs[tile.seq].local = tile;
-    try_flush(tile.seq);
+    std::optional<FlushResult> res;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_epochs[tile.seq].local = tile;
+        res                      = try_flush_locked(tile.seq);
+    }
+    dispatch_flush(res);
 }
 
 void Aggregator::on_remote_tile(NodeId from, const Tile& tile) {
-    std::lock_guard<std::mutex> lk(m_mtx);
-    m_epochs[tile.seq].remote[from] = tile;
-    try_flush(tile.seq);
+    std::optional<FlushResult> res;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_epochs[tile.seq].received[from] = tile;
+        res                               = try_flush_locked(tile.seq);
+    }
+    dispatch_flush(res);
 }
 
 void Aggregator::update_topology(const std::vector<NodeInfo>& members, NodeId leader_id) {
     if (!members.empty() && members.front().id == leader_id) {
         m_topo.set_tree(members);
     } else {
-        m_topo.set_root(leader_id);
-        m_topo.set_members(members);
+        m_topo.build(leader_id, members);
     }
 }
 
-void Aggregator::try_flush(SeqNum seq) {
+std::optional<Aggregator::FlushResult> Aggregator::try_flush_locked(SeqNum seq) {
     // check if seq num is valid
     auto it = m_epochs.find(seq);
-    if (it == m_epochs.end() || !it->second.local.has_value()) return;
+    if (it == m_epochs.end() || !it->second.local.has_value()) return std::nullopt;
 
     auto children = m_topo.children();
 
     // check if has received all result from children
     for (const auto& child : children) {
-        if (!it->second.received.count(child.id)) return;
+        if (!it->second.received.count(child.id)) return std::nullopt;
         // TODO: what if a child die here, this will never get reduced
         // ie. a single child can hold up the entire path up to root?
     }
@@ -94,15 +126,48 @@ void Aggregator::try_flush(SeqNum seq) {
     merged.id = m_local_id;
     m_epochs.erase(it);
 
-    // send to parent and call ready callback
     auto parent = m_topo.parent();
-    if (parent.has_value() && m_send)
-        m_send(tile_endpoint(*parent), merged);
-    else if (m_on_ready)
-        m_on_ready(merged);
+    if (parent.has_value()) {
+        return FlushResult{.dst = tile_endpoint(*parent), .tile = std::move(merged)};
+    }
+    return FlushResult{.dst = std::nullopt, .tile = std::move(merged)};
 }
 
-static Tile Aggregator::reduce_tiles(const Tile& a, const Tile& b) {
+void Aggregator::dispatch_flush(const std::optional<FlushResult>& res) {
+    if (!res.has_value()) return;
+    if (res->dst.has_value()) {
+        if (m_send) m_send(*res->dst, res->tile);
+    } else if (m_on_ready) {
+        m_on_ready(res->tile);
+    }
+}
+
+void Aggregator::recv_loop() {
+    while (m_running) {
+        sockaddr_in pa{};
+        socklen_t   pl  = sizeof(pa);
+        int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
+        if (pfd < 0) break;
+        while (m_running) {
+            std::vector<uint8_t> frm;
+            if (!recv_framed(pfd, frm)) break;
+            Tile t;
+            if (decode_tile(frm.data(), frm.size(), t)) on_remote_tile(t.id, t);
+        }
+        ::close(pfd);
+    }
+}
+
+void Aggregator::send_tile(const Endpoint& dst, const Tile& tile) {
+    try {
+        Socket c = Socket::tcp_client(dst.ip, dst.port);
+        send_framed(c.fd(), encode_tile(tile));
+    } catch (const std::exception& e) {
+        SS_SERVER_ERROR(m_local_id, "send tile failed: {}", e.what());
+    }
+}
+
+Tile Aggregator::reduce_tiles(const Tile& a, const Tile& b) {
     uint32_t wa    = a.hops > 0 ? a.hops : 1;
     uint32_t wb    = b.hops > 0 ? b.hops : 1;
     float    denom = (float)(wa + wb);
@@ -122,11 +187,11 @@ static Tile Aggregator::reduce_tiles(const Tile& a, const Tile& b) {
     return out;
 }
 
-static Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {
-    uint16_t port = (node.tcp.ip == "127.0.0.1")
-        ? (uint16_t)(kTilePortBase + node.id)
+Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {
+    uint16_t port = (info.tcp.ip == "127.0.0.1")
+        ? (uint16_t)(kTilePortBase + info.id)
         : kTilePortBase;
-    return {.ip = node.tcp.ip, .port = port};
+    return {.ip = info.tcp.ip, .port = port};
 }
 
 }  // namespace ss

@@ -188,25 +188,22 @@ WorkerCtx::WorkerCtx(NodeId id, const CameraFOV& fov, const OrbitalCoords& orbit
     , m_hbq(1,
         [this](SeqNum s){ SS_SERVER_WARN(m_id, "NACK seq={}", s); },
         [this](SeqNum s, const std::vector<uint8_t>& p){ on_capture(s, p); })
-    , m_agg(id,
-        [this](const Endpoint& dst, const Tile& t){ send_tile(dst, t); },
-        nullptr)
-    , m_mcast_sock(Socket::mcast_recv(mg, mp))
-    , m_tile_srv(Socket::tcp_server(trp)) {}
+    , m_agg(id, nullptr)
+    , m_mcast_sock(Socket::mcast_recv(mg, mp)) {}
 
 WorkerCtx::~WorkerCtx() { stop(); }
 
 void WorkerCtx::start() {
     m_running   = true;
-    m_mcast_thr = std::thread(&WorkerCtx::mcast_loop,     this);
-    m_tile_thr  = std::thread(&WorkerCtx::tile_recv_loop, this);
+    m_mcast_thr = std::thread(&WorkerCtx::mcast_loop, this);
+    m_agg.start(m_tile_recv_port);
 }
 
 void WorkerCtx::stop() {
     m_running = false;
-    m_mcast_sock.close(); m_tile_srv.close();
+    m_mcast_sock.close();
+    m_agg.stop();
     if (m_mcast_thr.joinable()) m_mcast_thr.join();
-    if (m_tile_thr.joinable())  m_tile_thr.join();
 }
 
 void WorkerCtx::update_topology(const std::vector<NodeInfo>& members, NodeId leader_id) {
@@ -238,33 +235,9 @@ void WorkerCtx::mcast_loop() {
     }
 }
 
-void WorkerCtx::tile_recv_loop() {
-    while (m_running) {
-        sockaddr_in pa{}; socklen_t pl = sizeof(pa);
-        int pfd = accept(m_tile_srv.fd(), (sockaddr*)&pa, &pl);
-        if (pfd < 0) break;
-        while (m_running) {
-            std::vector<uint8_t> frm;
-            if (!recv_framed(pfd, frm)) break;
-            Tile t;
-            if (decode_tile(frm.data(), frm.size(), t)) m_agg.on_remote_tile(t.id, t);
-        }
-        ::close(pfd);
-    }
-}
-
 void WorkerCtx::on_capture(SeqNum seq, const std::vector<uint8_t>&) {
     Tile local = m_sensor.capture(m_id, seq, m_orbit);
     m_agg.submit_local(local);
-}
-
-void WorkerCtx::send_tile(const Endpoint& dst, const Tile& t) {
-    try {
-        Socket c = Socket::tcp_client(dst.ip, dst.port);
-        send_framed(c.fd(), encode_tile(t));
-    } catch (const std::exception& e) {
-        SS_SERVER_ERROR(m_id, "send tile failed: {}", e.what());
-    }
 }
 
 ServerNode::ServerNode(NodeId id, const Endpoint& tcp, const Endpoint& hb,
@@ -281,7 +254,6 @@ ServerNode::ServerNode(NodeId id, const Endpoint& tcp, const Endpoint& hb,
         [this](NodeId dead){ on_fail(dead); });
     m_elec = std::make_unique<Election>(
         m_id,
-        [this](const Endpoint& dst, const std::vector<uint8_t>& msg){ send_election_msg(dst, msg); },
         [this](NodeId leader){ on_elected(leader); });
 }
 
@@ -290,9 +262,17 @@ ServerNode::~ServerNode() { stop(); }
 void ServerNode::start() {
     m_running = true;
     transition(NodeState::Discovering);
-    m_elec_srv = Socket::tcp_server(m_tcp.port);
-    m_elec_thr = std::thread(&ServerNode::elec_loop, this);
-    m_disc_thr = std::thread(&ServerNode::disc_loop, this);
+    m_elec->start(m_tcp.port);
+    m_disc->start(
+        [this](const NodeInfo& i, const Endpoint& ep) { on_joined(i, ep); },
+        [this](const std::vector<NodeInfo>& m)        { on_view(m); },
+        [](NodeId, const Endpoint&){},
+        [this](const Endpoint& requester) {
+            if (m_state == NodeState::Leader) {
+                uint16_t cp = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kClientPort + m_id) : kClientPort;
+                m_disc->reply_leader(requester, {m_tcp.ip, cp});
+            }
+        });
     m_fd->start();
     sync_protocols();
     m_disc->broadcast_join();
@@ -301,10 +281,9 @@ void ServerNode::start() {
 
 void ServerNode::stop() {
     m_running = false;
-    m_elec_srv.close();
     if (m_boot_thr.joinable()) m_boot_thr.join();
-    if (m_disc_thr.joinable()) m_disc_thr.join();
-    if (m_elec_thr.joinable()) m_elec_thr.join();
+    if (m_disc)   m_disc->stop();
+    if (m_elec)   m_elec->stop();
     if (m_leader) m_leader->stop();
     if (m_worker) m_worker->stop();
     if (m_fd)     m_fd->stop();
@@ -445,58 +424,6 @@ void ServerNode::on_elected(NodeId leader) {
     m_leader_id = leader;
     if (leader == m_id) become_leader();
     else                become_worker(leader);
-}
-
-void ServerNode::disc_loop() {
-    while (m_running)
-        m_disc->poll_once(
-            [this](const NodeInfo& i, const Endpoint& ep) { on_joined(i, ep); },
-            [this](const std::vector<NodeInfo>& m)        { on_view(m); },
-            [](NodeId, const Endpoint&){},
-            [this](const Endpoint& requester) {
-                if (m_state == NodeState::Leader) {
-                    uint16_t cp = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kClientPort + m_id) : kClientPort;
-                    m_disc->reply_leader(requester, {m_tcp.ip, cp});
-                }
-            });
-}
-
-void ServerNode::elec_loop() {
-    while (m_running) {
-        sockaddr_in pa{}; socklen_t pl = sizeof(pa);
-        int pfd = accept(m_elec_srv.fd(), (sockaddr*)&pa, &pl);
-        if (pfd < 0) break;
-        std::vector<uint8_t> frm;
-        if (recv_framed(pfd, frm)) {
-            PacketHeader h{};
-            if (decode_header(frm.data(), frm.size(), h) && h.type == MsgType::ElectionMsg) {
-                std::vector<uint8_t> payload(frm.begin() + sizeof(PacketHeader), frm.end());
-                m_elec->on_message_lcr(payload);
-            }
-        }
-        ::close(pfd);
-    }
-}
-
-void ServerNode::send_election_msg(const Endpoint& dst, const std::vector<uint8_t>& payload) {
-    PacketHeader h = {
-        .magic       = {'S', 'S'},
-        .type        = MsgType::ElectionMsg,
-        ._pad        = 0,
-        .sender_id   = m_id,
-        .payload_len = (uint32_t)payload.size(),
-    };
-    auto pkt = encode_header(h);
-    pkt.insert(pkt.end(), payload.begin(), payload.end());
-
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        try {
-            Socket c = Socket::tcp_client(dst.ip, dst.port);
-            if (send_framed(c.fd(), pkt)) return;
-        } catch (...) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-    }
 }
 
 } // namespace ss

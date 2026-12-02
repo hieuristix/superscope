@@ -28,6 +28,26 @@ static Socket make_discovery_socket(uint16_t port) {
 Discovery::Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port)
     : m_id(id), m_tcp(tcp), m_hb(hb), m_sock(make_discovery_socket(listen_port)) {}
 
+Discovery::~Discovery() { stop(); }
+
+void Discovery::start(OnJoin on_join, OnView on_view, OnLeader on_leader, OnWhoIsLeader on_who) {
+    m_running = true;
+    m_thr     = std::thread([this,
+                             on_join   = std::move(on_join),
+                             on_view   = std::move(on_view),
+                             on_leader = std::move(on_leader),
+                             on_who    = std::move(on_who)]() {
+        while (m_running) {
+            poll_once(on_join, on_view, on_leader, on_who, 500);
+        }
+    });
+}
+
+void Discovery::stop() {
+    m_running = false;
+    if (m_thr.joinable()) m_thr.join();
+}
+
 static void udp_send(Socket& sock, const std::vector<uint8_t>& data, const std::string& ip, uint16_t port) {
     sockaddr_in d{}; d.sin_family = AF_INET; d.sin_port = htons(port);
     inet_pton(AF_INET, ip.c_str(), &d.sin_addr);

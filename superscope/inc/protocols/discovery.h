@@ -1,7 +1,9 @@
 #pragma once
 #include "network/types.h"
 #include "network/socket.h"
+#include <atomic>
 #include <functional>
+#include <thread>
 #include <vector>
 
 namespace ss {
@@ -22,6 +24,16 @@ struct Discovery {
 
     // bind port 0 for clients (ephemeral unicast reply) or kDiscoveryPort for servers
     Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port);
+
+    // stop background discovery thread if running
+    ~Discovery();
+
+    // start background thread polling discovery packets and invoking callbacks
+    void start(OnJoin on_join, OnView on_view, OnLeader on_leader,
+               OnWhoIsLeader on_who = nullptr);
+
+    // stop and join the background discovery thread
+    void stop();
 
     // announce this satellite to the constellation
     void broadcast_join();
@@ -51,6 +63,12 @@ private:
 
     // udp socket used for multicast, broadcast, and unicast discovery
     Socket m_sock;
+
+    // flag controlling the background poll thread
+    std::atomic<bool> m_running{false};
+
+    // background thread polling incoming discovery packets
+    std::thread m_thr;
 };
 
 } // namespace ss
