@@ -1,10 +1,10 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "imaging.h"
 #include "network/types.h"
 #include "protocols/aggregation.h"
 #include "protocols/sequencer.h"
-#include "sensor.h"
 
 namespace ss {
 
@@ -47,7 +47,7 @@ struct WorkerCtx {
     // local tcp port listening for incoming tiles
     uint16_t m_tile_recv_port;
 
-    // simulated camera photosensor
+    // precomputed hemisphere sensor grid from imaging.h
     Sensor m_sensor;
 
     // hold-back queue enforcing total order on capture commands

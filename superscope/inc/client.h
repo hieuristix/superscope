@@ -1,4 +1,5 @@
 #pragma once
+#include "network/messages.h"
 #include "network/types.h"
 #include "protocols/discovery.h"
 #include <cstddef>
@@ -64,6 +65,10 @@ private:
 
     // clear cached leader info after a tcp connection failure
     void clear_leader();
+
+    // send one framed tcp request to the leader and return the framed response
+    std::optional<std::vector<uint8_t>> send_request(
+        MsgType type, const void* payload = nullptr, size_t len = 0);
 
     // unique identifier for this client instance
     NodeId m_id;

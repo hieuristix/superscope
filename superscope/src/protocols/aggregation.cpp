@@ -118,10 +118,10 @@ std::optional<Aggregator::FlushResult> Aggregator::try_flush_locked(SeqNum seq) 
     }
 
     // merge and remove epoch once completed
-    Tile merged = *it->second.local;
+    Tile merged = std::move(*it->second.local);
     if (merged.hops == 0) merged.hops = 1;
     for (const auto& child : children) {
-        merged = reduce_tiles(merged, it->second.received.at(child.id));
+        fold_left(merged, it->second.received.at(child.id));
     }
     merged.id = m_local_id;
     m_epochs.erase(it);
@@ -153,6 +153,7 @@ void Aggregator::recv_loop() {
             if (!recv_framed(pfd, frm)) break;
             Tile t;
             if (decode_tile(frm.data(), frm.size(), t)) on_remote_tile(t.id, t);
+            SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, hops={})", t.id, t.seq, t.hops);
         }
         ::close(pfd);
     }
@@ -167,24 +168,15 @@ void Aggregator::send_tile(const Endpoint& dst, const Tile& tile) {
     }
 }
 
-Tile Aggregator::reduce_tiles(const Tile& a, const Tile& b) {
+void Aggregator::fold_left(Tile& a, const Tile& b) {
     uint32_t wa    = a.hops > 0 ? a.hops : 1;
     uint32_t wb    = b.hops > 0 ? b.hops : 1;
     float    denom = (float)(wa + wb);
-
-    Tile out = {
-        .id     = a.id,
-        .seq    = a.seq,
-        .hops   = wa + wb,
-        .w      = a.w,
-        .h      = a.h,
-        .pixels = std::vector<float>(a.pixels.size(), 0.0f),
-    };
-    size_t n = std::min(a.pixels.size(), b.pixels.size());
+    size_t   n     = std::min(a.pixels.size(), b.pixels.size());
     for (size_t i = 0; i < n; ++i) {
-        out.pixels[i] = (a.pixels[i] * wa + b.pixels[i] * wb) / denom;
+        a.pixels[i] = (a.pixels[i] * wa + b.pixels[i] * wb) / denom;
     }
-    return out;
+    a.hops = wa + wb;
 }
 
 Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {

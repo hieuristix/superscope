@@ -5,16 +5,6 @@
 
 namespace ss {
 
-std::vector<uint8_t> frame(const std::vector<uint8_t>& payload) {
-    uint32_t len_be = htonl(static_cast<uint32_t>(payload.size()));
-    std::vector<uint8_t> out;
-    out.reserve(4 + payload.size());
-    const uint8_t* lp = reinterpret_cast<const uint8_t*>(&len_be);
-    out.insert(out.end(), lp, lp + 4);
-    out.insert(out.end(), payload.begin(), payload.end());
-    return out;
-}
-
 bool send_all(int fd, const uint8_t* data, size_t len) {
     size_t sent = 0;
     while (sent < len) {
@@ -36,8 +26,9 @@ bool recv_all(int fd, uint8_t* data, size_t len) {
 }
 
 bool send_framed(int fd, const std::vector<uint8_t>& payload) {
-    auto f = frame(payload);
-    return send_all(fd, f.data(), f.size());
+    uint32_t len_be = htonl(static_cast<uint32_t>(payload.size()));
+    return send_all(fd, reinterpret_cast<const uint8_t*>(&len_be), 4) &&
+           send_all(fd, payload.data(), payload.size());
 }
 
 bool recv_framed(int fd, std::vector<uint8_t>& out) {

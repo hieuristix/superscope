@@ -5,9 +5,6 @@
 
 namespace ss {
 
-// prepend a 4-byte big-endian length prefix to a payload
-std::vector<uint8_t> frame(const std::vector<uint8_t>& payload);
-
 // send exactly `len` bytes over a blocking tcp socket
 bool send_all(int fd, const uint8_t* data, size_t len);
 
