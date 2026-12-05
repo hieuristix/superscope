@@ -1,6 +1,4 @@
 #include "protocols/election.h"
-#include "network/framing.h"
-#include "network/messages.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -8,6 +6,8 @@
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include "network/framing.h"
+#include "network/messages.h"
 
 namespace ss {
 
@@ -15,19 +15,18 @@ namespace {
 
 enum class ElectionMessageType : uint8_t {
     Candidate = 1,
-    Leader = 2,
+    Leader    = 2,
 };
 
 std::vector<uint8_t> make_message(ElectionMessageType type, NodeId id) {
-    const uint32_t network_id = htonl(id);
+    const uint32_t       network_id = htonl(id);
     std::vector<uint8_t> payload(1 + sizeof(network_id));
     payload[0] = static_cast<uint8_t>(type);
     std::memcpy(payload.data() + 1, &network_id, sizeof(network_id));
     return payload;
 }
 
-bool parse_message(const std::vector<uint8_t>& payload,
-                   ElectionMessageType& type, NodeId& id) {
+bool parse_message(const std::vector<uint8_t>& payload, ElectionMessageType& type, NodeId& id) {
     if (payload.size() != 1 + sizeof(uint32_t)) return false;
     if (payload[0] != static_cast<uint8_t>(ElectionMessageType::Candidate) &&
         payload[0] != static_cast<uint8_t>(ElectionMessageType::Leader)) {
@@ -37,25 +36,27 @@ bool parse_message(const std::vector<uint8_t>& payload,
     uint32_t network_id = 0;
     std::memcpy(&network_id, payload.data() + 1, sizeof(network_id));
     type = static_cast<ElectionMessageType>(payload[0]);
-    id = ntohl(network_id);
+    id   = ntohl(network_id);
     return true;
 }
 
-} // namespace
+}  // namespace
 
 Election::Election(NodeId local_id, OnLeaderElected on_elected)
-    : m_local_id(local_id)
-    , m_send([this](const Endpoint& dst, const std::vector<uint8_t>& msg) { send_msg(dst, msg); })
-    , m_on_elected(std::move(on_elected))
-    , m_ring(local_id) {}
+    : m_local_id(local_id),
+      m_send([this](const Endpoint& dst, const std::vector<uint8_t>& msg) { send_msg(dst, msg); }),
+      m_on_elected(std::move(on_elected)),
+      m_ring(local_id) {}
 
 Election::Election(NodeId local_id, SendFn send_fn, OnLeaderElected on_elected)
-    : m_local_id(local_id)
-    , m_send(std::move(send_fn))
-    , m_on_elected(std::move(on_elected))
-    , m_ring(local_id) {}
+    : m_local_id(local_id),
+      m_send(std::move(send_fn)),
+      m_on_elected(std::move(on_elected)),
+      m_ring(local_id) {}
 
-Election::~Election() { stop(); }
+Election::~Election() {
+    stop();
+}
 
 void Election::start(uint16_t tcp_port) {
     m_srv     = Socket::tcp_server(tcp_port);
@@ -88,15 +89,7 @@ void Election::recv_loop() {
 }
 
 void Election::send_msg(const Endpoint& dst, const std::vector<uint8_t>& payload) {
-    PacketHeader h = {
-        .magic       = {'S', 'S'},
-        .type        = MsgType::ElectionMsg,
-        ._pad        = 0,
-        .sender_id   = m_local_id,
-        .payload_len = (uint32_t)payload.size(),
-    };
-    auto pkt = encode_header(h);
-    pkt.insert(pkt.end(), payload.begin(), payload.end());
+    auto pkt = build_packet(MsgType::ElectionMsg, m_local_id, payload.data(), payload.size());
 
     for (int attempt = 0; attempt < 3; ++attempt) {
         try {
@@ -115,7 +108,7 @@ void Election::reset() {
 
 void Election::start_election() {
     std::optional<Endpoint> destination;
-    bool elect_self = false;
+    bool                    elect_self = false;
     {
         std::lock_guard<std::mutex> lk(m_mtx);
         if (m_in_progress) return;
@@ -125,7 +118,7 @@ void Election::start_election() {
             elect_self = true;
         } else if (auto next = m_ring.next_hop()) {
             m_in_progress = true;
-            destination = *next;
+            destination   = *next;
         }
     }
 
@@ -138,37 +131,37 @@ void Election::start_election() {
 
 void Election::on_message_lcr(const std::vector<uint8_t>& payload) {
     ElectionMessageType type{};
-    NodeId message_id = 0;
+    NodeId              message_id = 0;
     if (!parse_message(payload, type, message_id)) return;
 
     std::optional<Endpoint> destination;
-    std::optional<NodeId> elected;
-    ElectionMessageType forward_type = type;
-    NodeId forward_id = message_id;
+    std::optional<NodeId>   elected;
+    ElectionMessageType     forward_type = type;
+    NodeId                  forward_id   = message_id;
 
     {
         std::lock_guard<std::mutex> lk(m_mtx);
-        auto next = m_ring.next_hop();
+        auto                        next = m_ring.next_hop();
         if (!next) return;
 
         if (type == ElectionMessageType::Candidate) {
             if (message_id == m_local_id) {
-                elected = m_local_id;
+                elected      = m_local_id;
                 forward_type = ElectionMessageType::Leader;
-                forward_id = m_local_id;
-                destination = *next;
+                forward_id   = m_local_id;
+                destination  = *next;
             } else if (message_id > m_local_id) {
                 m_in_progress = true;
-                destination = *next;
+                destination   = *next;
             } else if (!m_in_progress) {
                 m_in_progress = true;
-                forward_id = m_local_id;
-                destination = *next;
+                forward_id    = m_local_id;
+                destination   = *next;
             }
         } else {
             m_in_progress = false;
             if (message_id == m_local_id) return;
-            elected = message_id;
+            elected     = message_id;
             destination = *next;
         }
     }
@@ -181,11 +174,11 @@ void Election::on_membership_changed(const std::vector<NodeInfo>& members) {
     bool restart = false;
     {
         std::lock_guard<std::mutex> lk(m_mtx);
-        auto before = m_ring.all_ids();
+        auto                        before = m_ring.all_ids();
         m_ring.set_members(members);
         if (m_ring.all_ids() != before && m_in_progress) {
             m_in_progress = false;
-            restart = true;
+            restart       = true;
         }
     }
     if (restart) start_election();
@@ -196,4 +189,4 @@ bool Election::in_progress() const {
     return m_in_progress;
 }
 
-} // namespace ss
+}  // namespace ss

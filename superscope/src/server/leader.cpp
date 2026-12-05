@@ -91,16 +91,7 @@ void LeaderCtx::handle_client(int fd) {
             .position = htonl(st.position),
             .total    = htonl(st.total),
         };
-        PacketHeader rh = {
-            .magic       = {'S', 'S'},
-            .type        = MsgType::QueueStatus,
-            ._pad        = 0,
-            .sender_id   = m_id,
-            .payload_len = sizeof(wire),
-        };
-        auto out = encode_header(rh);
-        out.insert(out.end(), (uint8_t*)&wire, (uint8_t*)&wire + sizeof(wire));
-        send_framed(fd, out);
+        send_framed(fd, build_packet(MsgType::QueueStatus, m_id, &wire, sizeof(wire)));
         return;
     }
 

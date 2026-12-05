@@ -17,20 +17,6 @@
 
 namespace ss {
 
-static void put_u64(uint64_t val, void* dst){
-    uint32_t val_hi = htonl((uint32_t)(val >> 32));
-    uint32_t val_lo = htonl((uint32_t)(val & 0xFFFFFFFF));
-    std::memcpy(dst, &val_hi, 4);
-    std::memcpy((uint8_t*)dst + 4, &val_lo, 4);
-}
-
-static uint64_t get_u64(const void* src){
-    uint32_t hi, lo;
-    std::memcpy(&hi, src, 4);
-    std::memcpy(&lo, (const uint8_t*)src + 4, 4);
-    return ((uint64_t)ntohl(hi) << 32) | ntohl(lo); 
-}
-
 static Socket make_mcast_socket(std::string& group, uint16_t port) {
     Socket s = (port == 0)
         ? Socket::udp_listener(0, true)
@@ -43,20 +29,6 @@ static Socket make_mcast_socket(std::string& group, uint16_t port) {
     inet_pton(AF_INET, detect_local_ipv4().c_str(), &iface);
     setsockopt(s.fd(), IPPROTO_IP, IP_MULTICAST_IF, &iface, sizeof(iface));
     return s;
-}
-
-static std::vector<uint8_t> make_pkt(MsgType type, NodeId sender, const void* p, size_t plen) {
-    PacketHeader h = {
-        .magic       = {'S', 'S'},
-        .type        = type,
-        ._pad        = 0,
-        .sender_id   = sender,
-        .payload_len = (uint32_t)plen,
-    };
-    auto hb = encode_header(h);
-    std::vector<uint8_t> out = hb;
-    if (p && plen) out.insert(out.end(), (const uint8_t*)p, (const uint8_t*)p + plen);
-    return out;
 }
 
 // Limit history size by a number
@@ -114,7 +86,7 @@ SeqNum Sequencer::broadcast_capture() {
         CapturePayload payload;
         put_u64(seq, &payload.seq_num);
         put_u64(ts, &payload.logical_ts);
-        pkt = make_pkt(MsgType::CaptureCmd, m_local_id, &payload, sizeof(payload));
+        pkt = build_packet(MsgType::CaptureCmd, m_local_id, &payload, sizeof(payload));
         m_history[seq] = pkt;
         prune_history_locked();
     }
@@ -128,7 +100,7 @@ void Sequencer::broadcast_sync() {
         std::lock_guard<std::mutex> lk(m_mtx);
         SeqPayload payload;
         put_u64(m_seq - 1, &payload.seq_num);
-        pkt = make_pkt(MsgType::SeqSync, m_local_id, &payload, sizeof(payload));
+        pkt = build_packet(MsgType::SeqSync, m_local_id, &payload, sizeof(payload));
     }
     if (m_send) m_send(pkt);
 }
@@ -265,7 +237,7 @@ std::vector<std::vector<uint8_t>> HoldBackQueue::collect_nacks_locked(){
 
         SeqPayload payload;
         put_u64(gap, &payload.seq_num);
-        out.push_back(make_pkt(MsgType::RetransmitReq, m_local_id, &payload, sizeof(payload)));
+        out.push_back(build_packet(MsgType::RetransmitReq, m_local_id, &payload, sizeof(payload)));
     }
     return out;
 }
@@ -310,7 +282,7 @@ void HoldBackQueue::broadcast_ack(){
         if(!m_synced) return;
         SeqPayload payload;
         put_u64(m_expected - 1, &payload.seq_num);
-        pkt = make_pkt(MsgType::SeqAck, m_local_id, &payload, sizeof(payload));
+        pkt = build_packet(MsgType::SeqAck, m_local_id, &payload, sizeof(payload));
     }
     if(m_send) m_send(pkt);
 }

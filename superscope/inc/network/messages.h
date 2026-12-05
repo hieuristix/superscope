@@ -1,8 +1,8 @@
 #pragma once
-#include "network/types.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "network/types.h"
 
 namespace ss {
 
@@ -48,24 +48,6 @@ static_assert(sizeof(PacketHeader) == 12);
 // payload for discovery join and leader announce packets
 struct JoinPayload {
     // id of the announcing node
-    uint32_t node_id;
-
-    // tcp ipv4 address string
-    char tcp_ip[16];
-
-    // tcp port in network byte order
-    uint16_t tcp_port;
-
-    // heartbeat ipv4 address string
-    char hb_ip[16];
-
-    // heartbeat port in network byte order
-    uint16_t hb_port;
-};
-
-// one member record inside a swarm view packet
-struct SwarmEntry {
-    // id of the member node
     uint32_t node_id;
 
     // tcp ipv4 address string
@@ -147,4 +129,14 @@ std::vector<uint8_t> encode_header(const PacketHeader& h);
 // parse a packet header from raw bytes and validate magic bytes
 bool decode_header(const uint8_t* buf, size_t len, PacketHeader& out);
 
-} // namespace ss
+// build a complete packet with header + optional payload bytes
+std::vector<uint8_t> build_packet(MsgType     type,
+                                  NodeId      sender,
+                                  const void* payload = nullptr,
+                                  size_t      len     = 0);
+
+// 64-bit unsigned integer from host to big-endian network byte order
+uint64_t hton64(uint64_t v);
+uint64_t ntoh64(uint64_t v);
+
+}  // namespace ss

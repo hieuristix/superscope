@@ -24,7 +24,7 @@ ServerNode::ServerNode(NodeId               id,
     m_fd   = std::make_unique<FailureDetector>(m_id, m_hb, [this](NodeId dead) { on_fail(dead); });
     m_elec = std::make_unique<Election>(m_id, [this](NodeId leader) { on_elected(leader); });
 
-    uint16_t tp = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kTilePortBase + m_id) : kTilePortBase;
+    uint16_t tp = port_for_node(m_tcp.ip, kTilePortBase, m_id);
     m_worker    = std::make_unique<WorkerCtx>(m_id, m_fov, m_orbit, kMulticastGroup, kMulticastPort,
                                               tp, [this](const Tile& t) {
                                                if (m_leader) m_leader->on_final_tile(t);
@@ -44,8 +44,7 @@ void ServerNode::start() {
                   [](NodeId, const Endpoint&) {},
                   [this](const Endpoint& requester) {
                       if (m_state == NodeState::Leader) {
-                          uint16_t cp = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kClientPort + m_id)
-                                                                  : kClientPort;
+                          uint16_t cp = port_for_node(m_tcp.ip, kClientPort, m_id);
                           m_disc->reply_leader(requester, {m_tcp.ip, cp});
                       }
                   });

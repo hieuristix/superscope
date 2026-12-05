@@ -50,20 +50,9 @@ std::optional<std::vector<uint8_t>> Client::send_request(
     if (!ensure_leader()) return std::nullopt;
 
     try {
-        Socket       conn = Socket::tcp_client(m_leader->ep.ip, m_leader->ep.port);
-        PacketHeader h    = {
-            .magic       = {'S', 'S'},
-            .type        = type,
-            ._pad        = 0,
-            .sender_id   = m_id,
-            .payload_len = static_cast<uint32_t>(len),
-        };
-        auto pkt = encode_header(h);
-        if (payload && len > 0) {
-            const auto* p = static_cast<const uint8_t*>(payload);
-            pkt.insert(pkt.end(), p, p + len);
-        }
-        if (!send_framed(conn.fd(), pkt)) return std::nullopt;
+        Socket conn = Socket::tcp_client(m_leader->ep.ip, m_leader->ep.port);
+        if (!send_framed(conn.fd(), build_packet(type, m_id, payload, len)))
+            return std::nullopt;
 
         std::vector<uint8_t> resp;
         if (!recv_framed(conn.fd(), resp)) return std::nullopt;

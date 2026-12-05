@@ -13,16 +13,12 @@ namespace ss {
 std::vector<uint8_t> encode_tile(const Tile& t) {
     TileHeader h = {
         .tile_id     = htonl(t.id),
-        .seq_num     = 0,
+        .seq_num     = hton64(t.seq),
         .stage_hops  = htonl(t.hops),
         .width       = htonl(t.w),
         .height      = htonl(t.h),
         .pixel_count = htonl((uint32_t)t.pixels.size()),
     };
-    uint32_t seq_hi = htonl((uint32_t)(t.seq >> 32));
-    uint32_t seq_lo = htonl((uint32_t)(t.seq & 0xFFFFFFFF));
-    std::memcpy(&h.seq_num, &seq_hi, 4);
-    std::memcpy((uint8_t*)&h.seq_num + 4, &seq_lo, 4);
 
     std::vector<uint8_t> out(sizeof(h) + t.pixels.size() * sizeof(float));
     std::memcpy(out.data(), &h, sizeof(h));
@@ -35,14 +31,11 @@ bool decode_tile(const uint8_t* data, size_t len, Tile& out) {
     TileHeader h{};
     std::memcpy(&h, data, sizeof(h));
     out.id      = ntohl(h.tile_id);
+    out.seq     = ntoh64(h.seq_num);
     out.hops    = ntohl(h.stage_hops);
     out.w       = ntohl(h.width);
     out.h       = ntohl(h.height);
     uint32_t pc = ntohl(h.pixel_count);
-    uint32_t hi, lo;
-    std::memcpy(&hi, &h.seq_num, 4);
-    std::memcpy(&lo, (uint8_t*)&h.seq_num + 4, 4);
-    out.seq = ((uint64_t)ntohl(hi) << 32) | ntohl(lo);
     if (len < sizeof(h) + pc * sizeof(float)) return false;
     out.pixels.resize(pc);
     std::memcpy(out.pixels.data(), data + sizeof(h), pc * sizeof(float));
@@ -61,7 +54,9 @@ Aggregator::Aggregator(NodeId local_id, SendTileFn send_fn, OnResultReady on_rea
       m_on_ready(std::move(on_ready)),
       m_topo(m_local_id) {}
 
-Aggregator::~Aggregator() { stop(); }
+Aggregator::~Aggregator() {
+    stop();
+}
 
 void Aggregator::start(uint16_t tile_port) {
     m_srv     = Socket::tcp_server(tile_port);
@@ -153,7 +148,8 @@ void Aggregator::recv_loop() {
             if (!recv_framed(pfd, frm)) break;
             Tile t;
             if (decode_tile(frm.data(), frm.size(), t)) on_remote_tile(t.id, t);
-            SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, hops={})", t.id, t.seq, t.hops);
+            SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, hops={})", t.id, t.seq,
+                           t.hops);
         }
         ::close(pfd);
     }
@@ -180,10 +176,7 @@ void Aggregator::fold_left(Tile& a, const Tile& b) {
 }
 
 Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {
-    uint16_t port = (info.tcp.ip == "127.0.0.1")
-        ? (uint16_t)(kTilePortBase + info.id)
-        : kTilePortBase;
-    return {.ip = info.tcp.ip, .port = port};
+    return {.ip = info.tcp.ip, .port = port_for_node(info.tcp.ip, kTilePortBase, info.id)};
 }
 
 }  // namespace ss

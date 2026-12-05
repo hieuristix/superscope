@@ -54,24 +54,10 @@ static void udp_send(Socket& sock, const std::vector<uint8_t>& data, const std::
     sendto(sock.fd(), data.data(), data.size(), 0, (sockaddr*)&d, sizeof(d));
 }
 
-static std::vector<uint8_t> make_pkt(MsgType type, NodeId sender, const void* p, size_t plen) {
-    PacketHeader h = {
-        .magic       = {'S', 'S'},
-        .type        = type,
-        ._pad        = 0,
-        .sender_id   = sender,
-        .payload_len = (uint32_t)plen,
-    };
-    auto hb = encode_header(h);
-    std::vector<uint8_t> out = hb;
-    if (p && plen) out.insert(out.end(), (const uint8_t*)p, (const uint8_t*)p + plen);
-    return out;
-}
-
 static std::vector<uint8_t> encode_view_payload(const std::vector<NodeInfo>& members) {
     std::vector<uint8_t> payload;
     for (const auto& m : members) {
-        SwarmEntry e = {
+        JoinPayload e = {
             .node_id  = htonl(m.id),
             .tcp_ip   = {},
             .tcp_port = htons(m.tcp.port),
@@ -100,16 +86,16 @@ void Discovery::broadcast_join() {
     };
     std::strncpy(p.tcp_ip, m_tcp.ip.c_str(), 15);
     std::strncpy(p.hb_ip,  m_hb.ip.c_str(),  15);
-    udp_broadcast_both(m_sock, make_pkt(MsgType::DiscoveryJoin, m_id, &p, sizeof(p)));
+    udp_broadcast_both(m_sock, build_packet(MsgType::DiscoveryJoin, m_id, &p, sizeof(p)));
 }
 
 void Discovery::broadcast_view(const std::vector<NodeInfo>& members) {
     auto payload = encode_view_payload(members);
-    udp_broadcast_both(m_sock, make_pkt(MsgType::SwarmView, m_id, payload.data(), payload.size()));
+    udp_broadcast_both(m_sock, build_packet(MsgType::SwarmView, m_id, payload.data(), payload.size()));
 }
 
 void Discovery::broadcast_who_is_leader() {
-    udp_broadcast_both(m_sock, make_pkt(MsgType::WhoIsLeader, m_id, nullptr, 0));
+    udp_broadcast_both(m_sock, build_packet(MsgType::WhoIsLeader, m_id, nullptr, 0));
 }
 
 void Discovery::reply_leader(const Endpoint& target, const Endpoint& leader_tcp) {
@@ -121,7 +107,7 @@ void Discovery::reply_leader(const Endpoint& target, const Endpoint& leader_tcp)
         .hb_port  = 0,
     };
     std::strncpy(p.tcp_ip, leader_tcp.ip.c_str(), 15);
-    udp_send(m_sock, make_pkt(MsgType::LeaderAnnounce, m_id, &p, sizeof(p)), target.ip, target.port);
+    udp_send(m_sock, build_packet(MsgType::LeaderAnnounce, m_id, &p, sizeof(p)), target.ip, target.port);
 }
 
 bool Discovery::poll_once(OnJoin on_join, OnView on_view, OnLeader on_leader,
@@ -161,10 +147,10 @@ bool Discovery::poll_once(OnJoin on_join, OnView on_view, OnLeader on_leader,
         if (on_join) on_join(info, sender_ep);
 
     } else if (h.type == MsgType::SwarmView) {
-        size_t cnt = h.payload_len / sizeof(SwarmEntry);
+        size_t cnt = h.payload_len / sizeof(JoinPayload);
         std::vector<NodeInfo> members;
         for (size_t i = 0; i < cnt; ++i) {
-            SwarmEntry e{}; std::memcpy(&e, pl + i*sizeof(e), sizeof(e));
+            JoinPayload e{}; std::memcpy(&e, pl + i*sizeof(e), sizeof(e));
             NodeInfo info = {
                 .id  = ntohl(e.node_id),
                 .tcp = {.ip = e.tcp_ip, .port = ntohs(e.tcp_port)},

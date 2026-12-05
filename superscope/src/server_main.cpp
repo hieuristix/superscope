@@ -32,9 +32,8 @@ int main(int argc, char* argv[]) {
         else if (arg == "--anom") orbit.anomaly_deg     = std::stod(argv[++i]);
     }
 
-    bool local = (ip == "127.0.0.1");
-    uint16_t tcp_port = local ? (uint16_t)(kRingTcpBase + id) : kRingTcpBase;
-    uint16_t hb_port  = local ? (uint16_t)(kHbPortBase  + id) : kHbPortBase;
+    uint16_t tcp_port = port_for_node(ip, kRingTcpBase, id);
+    uint16_t hb_port  = port_for_node(ip, kHbPortBase, id);
 
     Endpoint tcp = {.ip = ip, .port = tcp_port};
     Endpoint hb  = {.ip = ip, .port = hb_port};
