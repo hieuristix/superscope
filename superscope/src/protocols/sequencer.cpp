@@ -17,20 +17,6 @@
 
 namespace ss {
 
-static Socket make_mcast_socket(std::string& group, uint16_t port) {
-    Socket s = (port == 0)
-        ? Socket::udp_listener(0, true)
-        : Socket::mcast_recv(group, port);
-    int on = 1;
-    uint8_t ttl = 1;
-    setsockopt(s.fd(), IPPROTO_IP, IP_MULTICAST_LOOP, &on,  sizeof(on));
-    setsockopt(s.fd(), IPPROTO_IP, IP_MULTICAST_TTL,  &ttl, sizeof(ttl));
-    in_addr iface{};
-    inet_pton(AF_INET, detect_local_ipv4().c_str(), &iface);
-    setsockopt(s.fd(), IPPROTO_IP, IP_MULTICAST_IF, &iface, sizeof(iface));
-    return s;
-}
-
 // Limit history size by a number
 static constexpr size_t kMaxHistory = 256;
 
@@ -64,7 +50,7 @@ size_t Sequencer::history_size() const {
 void Sequencer::start(const std::string& mcast_group, uint16_t mcast_port){
     m_ip_group = mcast_group;
     m_ip_group_port = mcast_port;
-    m_sock = make_mcast_socket(m_ip_group,m_ip_group_port);
+    m_sock = Socket::mcast_duplex(m_ip_group, m_ip_group_port)
     m_running = true;
     m_thr = std::thread(&Sequencer::recv_loop, this);
 }
@@ -186,7 +172,7 @@ void Sequencer::send_raw(const std::vector<uint8_t>& payload){
     d.sin_family = AF_INET;
     d.sin_port = htons(m_ip_group_port);
     inet_pton(AF_INET, m_ip_group.c_str(), &d.sin_addr);
-    sendto(m_sock.fd(), payload.data(), payload.size(), 0, (sockaddr*)&d, sizeof(d));
+    m_sock.send_to(payload.data(), payload.size(), m_ip_group, m_ip_group_port);
 }
 
 void Sequencer::recv_loop(){
