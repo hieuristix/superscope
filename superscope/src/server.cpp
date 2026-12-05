@@ -100,19 +100,29 @@ std::vector<NodeInfo> ServerNode::build_tree_view() const {
 }
 
 void ServerNode::sync_protocols() {
-    auto members = all_members();
+    std::vector<NodeInfo> members;
+    std::vector<NodeId>   ids;
+    std::vector<NodeInfo> tree;
+    NodeId                lid = m_leader_id.load();
+    {
+        std::lock_guard<std::mutex> lk(m_members_mtx);
+        members.reserve(m_members.size());
+        ids.reserve(m_members.size());
+        for (const auto& [id, info] : m_members) {
+            ids.push_back(id);
+            members.push_back(info);
+        }
+        if (m_state != NodeState::Leader && !m_tree_order.empty() && m_tree_order.front().id == lid)
+            tree = m_tree_order;
+    }
     if (m_elec) m_elec->on_membership_changed(members);
     if (m_fd) m_fd->update_peers(members);
-    if (m_leader) m_leader->update_members(all_ids());
+    if (m_leader) m_leader->update_members(ids);
     if (m_worker) {
-        NodeId lid = m_leader_id.load();
-
-        std::vector<NodeInfo> tree;
         if (m_state == NodeState::Leader) {
-            tree = build_tree_view();
-        } else {
-            std::lock_guard<std::mutex> lk(m_members_mtx);
-            if (!m_tree_order.empty() && m_tree_order.front().id == lid) tree = m_tree_order;
+            BinaryTreeTopology bt(m_id);
+            bt.build(m_id, members);
+            tree = bt.all_members();
         }
         m_worker->update_topology(tree.empty() ? members : tree, lid);
     }
@@ -164,7 +174,7 @@ void ServerNode::transition(NodeState s) {
 void ServerNode::become_leader() {
     if (m_state == NodeState::Leader && m_leader) return;
     transition(NodeState::Leader);
-    uint16_t client_port = (m_tcp.ip == "127.0.0.1") ? (uint16_t)(kClientPort + m_id) : kClientPort;
+    uint16_t client_port = port_for_node(m_tcp.ip, kClientPort, m_id);
     m_leader = std::make_unique<LeaderCtx>(m_id, client_port, kMulticastGroup, kMulticastPort);
     m_leader->update_members(all_ids());
     m_leader->start();
@@ -210,7 +220,7 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
             std::lock_guard<std::mutex> lk(m_members_mtx);
             m_tree_order = members;
         }
-        m_worker->update_topology(members, m_leader_id.load());
+        if (!added) m_worker->update_topology(members, m_leader_id.load());
     }
     if (added) {
         sync_protocols();
