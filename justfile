@@ -81,11 +81,8 @@ kill_all_all: kill_all_server kill_all_client
 kill action target="all":
     just kill_{{action}}_{{target}}
 
-# Test targets (e.g. `just test election`)
-test_election:
-    cmake -B build
-    cmake --build build --target test_election -j
-    ./build/superscope/tests/test_election
-
-test target:
-    just test_{{target}}
+# Run tests via CTest (e.g. `just test`, `just test all`, `just test failure`)
+test target="all":
+    cmake -B build-net -DSS_NET_ONLY=ON
+    cmake --build build-net -j
+    ctest --test-dir build-net --output-on-failure {{ if target == "all" { "" } else { "-R " + target } }}
