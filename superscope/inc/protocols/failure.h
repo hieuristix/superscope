@@ -1,6 +1,13 @@
 #pragma once
 #include "network/types.h"
+#include "network/socket.h"
+
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace ss {
@@ -29,6 +36,26 @@ struct FailureDetector {
     bool is_alive(NodeId id) const;
 
 private:
+    using Clock = std::chrono::steady_clock;
+
+    struct PeerState {
+        Endpoint hb;
+        Clock::time_point last_seen;
+        bool failed{false};
+    };
+
+    // run periodic heartbeat send, receive, and timeout checks
+    void monitor_loop();
+
+    // send a heartbeat datagram to every active peer
+    void send_heartbeats();
+
+    // drain incoming heartbeat packets and refresh peer timestamps
+    void receive_heartbeats();
+
+    // mark timed-out peers as failed and invoke the failure callback
+    void check_failures();
+
     // unique id of the local satellite
     NodeId m_local_id;
 
@@ -38,8 +65,21 @@ private:
     // callback invoked when a peer fails
     OnNodeFailed m_on_fail;
 
-    // current set of monitored peers
-    std::vector<NodeInfo> m_peers;
+    // pre-encoded heartbeat packet reused on every send
+    std::vector<uint8_t> m_hb_pkt;
+
+    // heartbeat communication socket
+    Socket m_socket;
+
+    // background monitoring
+    std::atomic<bool> m_running{false};
+    std::thread m_thread;
+
+    // peer liveness information
+    std::unordered_map<NodeId, PeerState> m_peers;
+
+    // protect concurrent access to peer state
+    mutable std::mutex m_mtx;
 };
 
 } // namespace ss

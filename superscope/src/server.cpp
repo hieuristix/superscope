@@ -57,12 +57,12 @@ void ServerNode::start() {
 
 void ServerNode::stop() {
     m_running = false;
+    if (m_fd) m_fd->stop();
     if (m_boot_thr.joinable()) m_boot_thr.join();
     if (m_disc) m_disc->stop();
     if (m_elec) m_elec->stop();
     if (m_leader) m_leader->stop();
     if (m_worker) m_worker->stop();
-    if (m_fd) m_fd->stop();
 }
 
 bool ServerNode::add_member(const NodeInfo& info) {
@@ -172,7 +172,14 @@ void ServerNode::transition(NodeState s) {
 }
 
 void ServerNode::become_leader() {
-    if (m_state == NodeState::Leader && m_leader) return;
+    if (m_leader) {
+        transition(NodeState::Leader);
+        m_leader->update_members(all_ids());
+        auto tree = build_tree_view();
+        m_worker->update_topology(tree, m_id);
+        m_disc->broadcast_view(tree);
+        return;
+    }
     transition(NodeState::Leader);
     uint16_t client_port = port_for_node(m_tcp.ip, kClientPort, m_id);
     m_leader = std::make_unique<LeaderCtx>(m_id, client_port, kMulticastGroup, kMulticastPort);
@@ -232,11 +239,23 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
     }
 }
 
+
 void ServerNode::on_fail(NodeId dead) {
+    if (!m_running) return;
+
+    SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
+
+    NodeId lid = m_leader_id.load();
+    bool leader_dead = (dead == lid || lid == 0);
     remove_member(dead);
+    if (leader_dead) transition(NodeState::Electing);
     sync_protocols();
-    transition(NodeState::Electing);
-    m_elec->start_election();
+
+    if (leader_dead && m_state == NodeState::Electing) {
+        m_elec->start_election();
+    } else if (m_state == NodeState::Leader) {
+        m_disc->broadcast_view(build_tree_view());
+    }
 }
 
 void ServerNode::on_elected(NodeId leader) {
