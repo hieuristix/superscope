@@ -1,6 +1,8 @@
 #include "network/messages.h"
 #include <arpa/inet.h>
+#include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace ss {
 
@@ -22,18 +24,18 @@ bool decode_header(const uint8_t* buf, size_t len, PacketHeader& out) {
     return true;
 }
 
-bool build_packet(MsgType type, NodeId sender, const void* payload, size_t len) {
+std::vector<uint8_t> build_packet(MsgType type, NodeId sender, const void* payload, size_t len) {
     PacketHeader h = {
         .magic       = {'S', 'S'},
         .type        = type,
         ._pad        = 0,
         .sender_id   = sender,
-        .payload_len = (uint32_t)plen,
+        .payload_len = (uint32_t)(len),
     };
-    auto out = encode_header(h);
+    std::vector<uint8_t> out = encode_header(h);
     if (payload && len > 0) {
         const auto* p = static_cast<const uint8_t*>(payload);
-        out.insert(out.end, p, p + len);
+        out.insert(out.end(), p, p + len);
     }
     return out;
 }
