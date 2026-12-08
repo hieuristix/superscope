@@ -55,11 +55,14 @@ run_superscope: superscope
 run_viewer: viewer
     ./build/viewer/bin/viewer
 
-run_client: client
-    ./build-net/superscope/client
+run_client *args: client
+    ./build-net/superscope/client {{args}}
 
 run_launcher *args: launcher linux
     ./build-net/superscope/launcher {{args}}
+
+run_launcher_lan *args: launcher
+    ./build-net/superscope/launcher --lan {{args}}
 
 run_container name id: linux
     {{container_cli}} run -d --name {{name}} {{network_flag}} -v "{{justfile_directory()}}:/src{{mount_suffix}}" superscope-dev /src/build-linux/superscope/server --id {{id}}
@@ -73,6 +76,7 @@ run target *args:
 # Kill targets (e.g. `just kill all`, `just kill all server`, `just kill all client`)
 kill_all_server:
     -pkill -f "build.*/superscope/server"
+    -rm -f /tmp/superscope-lan/sat-*.pid /tmp/superscope-lan/sat-*.log
     -ids=$({{container_ps}}); [ -n "$ids" ] && {{container_rm}} $ids
 
 kill_all_client:
@@ -89,19 +93,42 @@ monitor interval="1":
     trap 'printf "\033[?25h\n"; exit 0' INT TERM
     printf "\033[?25l"
     while true; do
-        ids=$({{container_running}} | sort -V)
-        count=$(printf "%s" "$ids" | grep -c . || true)
+        rows=()
+        c_ids=$({{container_running}} 2>/dev/null | sort -V || true)
+        while IFS= read -r id; do
+            [ -z "$id" ] && continue
+            line=$({{container_tail}} "$id" 2>/dev/null | tr -d '\r' | tail -n 1)
+            [ -z "$line" ] && line="(no logs yet)"
+            rows+=("$(printf "%-10s | %s" "$id" "$line")")
+        done <<< "$c_ids"
+
+        shopt -s nullglob
+        lan_pids=(/tmp/superscope-lan/sat-*.pid)
+        shopt -u nullglob
+        if [ "${#lan_pids[@]}" -gt 0 ]; then
+            sorted_pids=$(printf "%s\n" "${lan_pids[@]}" | sort -V)
+            while IFS= read -r pf; do
+                [ -z "$pf" ] && continue
+                pid=$(cat "$pf" 2>/dev/null || true)
+                if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                    name=$(basename "$pf" .pid)
+                    lf="/tmp/superscope-lan/${name}.log"
+                    line=$(tail -n 1 "$lf" 2>/dev/null | tr -d '\r')
+                    [ -z "$line" ] && line="(no logs yet)"
+                    rows+=("$(printf "%-10s | %s" "$name" "$line")")
+                fi
+            done <<< "$sorted_pids"
+        fi
+
+        count=${#rows[@]}
         out=$(printf "Satellites (%s running) — refreshing every %ss (Ctrl-C to exit)\n" "$count" "{{interval}}")
         out+=$'\n'"------------------------------------------------------------------------"
         if [ "$count" -eq 0 ]; then
-            out+=$'\n'"  (no running satellite containers)"
+            out+=$'\n'"  (no running satellites)"
         else
-            while IFS= read -r id; do
-                [ -z "$id" ] && continue
-                line=$({{container_tail}} "$id" 2>/dev/null | tr -d '\r' | tail -n 1)
-                [ -z "$line" ] && line="(no logs yet)"
-                out+=$'\n'$(printf "%-10s | %s" "$id" "$line")
-            done <<< "$ids"
+            for row in "${rows[@]}"; do
+                out+=$'\n'"$row"
+            done
         fi
         printf "\033[H\033[2J%s\n" "$out"
         sleep "{{interval}}"

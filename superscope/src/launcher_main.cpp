@@ -22,6 +22,8 @@ int main(int argc, char* argv[]) {
     using namespace ss;
 
     uint32_t offset = 0;
+    bool lan = false;
+    std::string bind_ip;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--offset") {
@@ -30,8 +32,16 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Invalid --offset value.\n";
                 return 1;
             }
+        } else if (arg == "--lan") {
+            lan = true;
+        } else if (arg == "--ip") {
+            if (i + 1 >= argc) {
+                std::cerr << "Missing value for --ip.\n";
+                return 1;
+            }
+            bind_ip = argv[++i];
         } else {
-            std::cerr << "Unknown argument: " << arg << "\nUsage: launcher [--offset <uint32>]\n";
+            std::cerr << "Unknown argument: " << arg << "\nUsage: launcher [--offset <uint32>] [--lan] [--ip <ipv4>]\n";
             return 1;
         }
     }
@@ -42,7 +52,7 @@ int main(int argc, char* argv[]) {
     std::string root = std::filesystem::current_path().string();
 #endif
 
-    Launcher launcher(root, offset);
+    Launcher launcher(root, offset, lan, bind_ip);
     g_launcher = &launcher;
 
     std::signal(SIGINT, handle_signal);

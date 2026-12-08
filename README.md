@@ -74,29 +74,65 @@ isolates the containers and they cannot discover each other.
 `leader`, `swarm`, `queue`, and `capture`.
 
 #### LAN communication between machines
-Bridge-mode container addresses (`10.88.0.0/16`) are private to each host. To
-make a satellite reachable from another machine, run it with host networking:
+Bridge-mode container addresses (`10.88.0.0/16` in Podman, `192.168.64.0/24` in
+Apple's `container`) are private to each host. To run a multi-satellite swarm
+across two machines (for example Fedora Linux and macOS) on the same LAN, use
+the native LAN launcher mode with non-overlapping `--offset` values and each
+machine's LAN IP (`--ip`, or the `SS_BIND_IP` environment variable):
+
+```bash
+# Machine 1 (e.g. Fedora Linux)
+just run launcher_lan --offset 0 --ip 192.168.1.10
+> up 5
+
+# Machine 2 (e.g. macOS)
+just run launcher_lan --offset 100 --ip 192.168.1.20
+> up 5
 ```
-podman run -d --name sat-lan --network host -v "$PWD:/src:z" superscope-dev \
-  /src/build-linux/superscope/server --id 1
-podman logs sat-lan   # running at <host LAN IP>:10000
+
+From either machine, you can monitor live satellite logs and query the swarm:
+```bash
+# Live log view (shows both container and LAN native satellites)
+just monitor
+
+# Client REPL bound to this machine's LAN interface
+just run client --ip <this-machine-lan-ip>
+> leader
+> swarm
+> capture
 ```
-Host-network satellites bind port 10000 on the host itself, so this mode runs
-one satellite per machine; use the bridge mode above for many satellites on one
-machine. Discovery uses UDP broadcast/multicast on port 9000, so both machines
-must be on the same LAN. Fedora Workstation's default firewalld zone already
-allows ports 1025-65535; on a restrictive zone open the ports the protocol uses:
-```
-sudo firewall-cmd --permanent \
-  --add-port=8000/tcp --add-port=9000/udp --add-port=10000/tcp \
-  --add-port=11000/udp --add-port=12000/udp --add-port=13000/tcp
-sudo firewall-cmd --reload
-```
-Apple's `container` network is NAT-only: each container gets an address in
-`192.168.64.0/24` and there is no host-network mode, so macOS containers can
-only talk to other containers on the same Mac. For a Fedora↔macOS swarm on the
-same LAN, the macOS side has to run outside Apple containers — build `server`
-and `client` natively with `-DSS_NET_ONLY=ON`.
+
+How it works:
+- Each satellite derives its own ports from `base + (id % 1000)` (`8000–8999`
+  client TCP, `10000–10999` election TCP, `11000–11999` heartbeat UDP,
+  `13000–13999` tile TCP), while sharing UDP multicast ports `9000` (discovery)
+  and `12000` (sequencer) via `SO_REUSEPORT`. Multiple satellites can therefore
+  run side-by-side on the same host IP as long as their `id % 1000` values do
+  not collide.
+- Passing `--ip <lan-ip>` (or setting `SS_BIND_IP=<lan-ip>`) binds both the
+  advertised endpoints and IPv4 multicast to the chosen interface.
+- Native LAN satellites write logs to `/tmp/superscope-lan/sat-<id>.log` and
+  are cleaned up on `down`, `quit`, `Ctrl-C`, or `just kill all server`.
+- On Linux, you can also run Podman satellites on the host network directly:
+  ```bash
+  podman run -d --name sat-1 --network host -v "$PWD:/src:z" superscope-dev \
+    /src/build-linux/superscope/server --id 1 --ip <host-lan-ip>
+  ```
+  Apple's `container` network is NAT-only with no host-network mode, so macOS
+  nodes participating in a cross-machine LAN swarm run natively via
+  `launcher_lan`.
+
+Network and firewall notes:
+- Discovery and capture sequencing use UDP multicast (`239.0.0.1` on ports
+  `9000` and `12000`), so both machines must be on the same LAN.
+- Fedora Workstation's default `firewalld` zone already allows ports
+  `1025-65535`. On a restrictive zone, open the port ranges used by the swarm:
+  ```bash
+  sudo firewall-cmd --permanent \
+    --add-port=8000-8999/tcp --add-port=9000/udp --add-port=10000-10999/tcp \
+    --add-port=11000-11999/udp --add-port=12000/udp --add-port=13000-13999/tcp
+  sudo firewall-cmd --reload
+  ```
 
 ## Architecture
 
