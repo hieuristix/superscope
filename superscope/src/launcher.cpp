@@ -7,6 +7,12 @@
 #include <unistd.h>
 #include <vector>
 
+#ifdef __linux__
+static constexpr const char* kContainerCli = "podman";
+#else
+static constexpr const char* kContainerCli = "container";
+#endif
+
 static std::vector<std::string> g_names;
 
 static int run_cmd(const std::vector<std::string>& args) {
@@ -27,7 +33,11 @@ static int run_cmd(const std::vector<std::string>& args) {
 
 static void cleanup(int) {
     if (!g_names.empty()) {
-        std::vector<std::string> cmd = {"container", "delete", "--force"};
+#ifdef __linux__
+        std::vector<std::string> cmd = {kContainerCli, "rm", "-f"};
+#else
+        std::vector<std::string> cmd = {kContainerCli, "delete", "--force"};
+#endif
         for (const auto& name : g_names) cmd.push_back(name);
         run_cmd(cmd);
         g_names.clear();
@@ -41,17 +51,21 @@ static bool spawn_container(const std::string& root,
                             double alt,
                             double inc,
                             double anom) {
-    std::vector<std::string> cmd = {
-        "container", "run", "-d",
-        "--name", name,
-        "-v", root + ":/src",
+    std::vector<std::string> cmd = {kContainerCli, "run", "-d", "--name", name};
+#ifdef __linux__
+    cmd.insert(cmd.end(), {"--network", "podman"});
+    cmd.insert(cmd.end(), {"-v", root + ":/src:z"});
+#else
+    cmd.insert(cmd.end(), {"-v", root + ":/src"});
+#endif
+    cmd.insert(cmd.end(), {
         "superscope-dev",
         "/src/build-linux/superscope/server",
         "--id",   std::to_string(id),
         "--alt",  std::to_string(alt),
         "--inc",  std::to_string(inc),
         "--anom", std::to_string(anom),
-    };
+    });
     return run_cmd(cmd) == 0;
 }
 
