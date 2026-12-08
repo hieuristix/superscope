@@ -153,8 +153,8 @@ Socket Socket::mcast_recv(const std::string& group, uint16_t port) {
 
 Socket Socket::mcast_duplex(const std::string& group,
                             uint16_t           port,
-                            bool               broadcast = false,
-                            uint8_t            ttl       = 1) {
+                            bool               broadcast,
+                            uint8_t            ttl) {
     Socket s = (port == 0) ? Socket::udp_listener(0, broadcast)
                            : Socket::mcast_recv(group, port);
     if (broadcast) set_opt(s.fd(), SOL_SOCKET, SO_BROADCAST);

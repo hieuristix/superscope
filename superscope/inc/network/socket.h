@@ -58,7 +58,7 @@ struct Socket {
     static Socket mcast_duplex(const std::string& group,
                                uint16_t           port,
                                bool               broadcast = false,
-                               uint8_t            ttl       = 1) const;
+                               uint8_t            ttl       = 1);
 
     void send_to(const void* data, size_t len, const std::string& ip, uint16_t port) const;
 

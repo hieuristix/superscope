@@ -1,6 +1,4 @@
 #include "protocols/sequencer.h"
-#include <arpa/inet.h>
-#include <netinet/in.h>
 #include <cstdint>
 #include <algorithm>
 #include <chrono>
@@ -11,6 +9,7 @@
 #include <unordered_set>
 #include "logger.h"
 #include "network/messages.h"
+#include "network/socket.h"
 #include "network/types.h"
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -50,7 +49,7 @@ size_t Sequencer::history_size() const {
 void Sequencer::start(const std::string& mcast_group, uint16_t mcast_port){
     m_ip_group = mcast_group;
     m_ip_group_port = mcast_port;
-    m_sock = Socket::mcast_duplex(m_ip_group, m_ip_group_port)
+    m_sock = Socket::mcast_duplex(m_ip_group, m_ip_group_port);
     m_running = true;
     m_thr = std::thread(&Sequencer::recv_loop, this);
 }
@@ -69,9 +68,10 @@ SeqNum Sequencer::broadcast_capture() {
         std::lock_guard<std::mutex> lk(m_mtx);
         seq = m_seq++;
         LogicalTs ts = m_ts++;
-        CapturePayload payload;
-        put_u64(seq, &payload.seq_num);
-        put_u64(ts, &payload.logical_ts);
+        CapturePayload payload = {
+            .seq_num = hton64(seq),
+            .logical_ts = hton64(ts),
+        };
         pkt = build_packet(MsgType::CaptureCmd, m_local_id, &payload, sizeof(payload));
         m_history[seq] = pkt;
         prune_history_locked();
@@ -84,8 +84,7 @@ void Sequencer::broadcast_sync() {
     std::vector<uint8_t> pkt;
     {
         std::lock_guard<std::mutex> lk(m_mtx);
-        SeqPayload payload;
-        put_u64(m_seq - 1, &payload.seq_num);
+        SeqPayload payload = {.seq_num = hton64(m_seq - 1)};
         pkt = build_packet(MsgType::SeqSync, m_local_id, &payload, sizeof(payload));
     }
     if (m_send) m_send(pkt);
@@ -97,7 +96,9 @@ void Sequencer::on_packet(const uint8_t* data, size_t len){
     if(!decode_header(data, len, h)) return;
     if(len < sizeof(PacketHeader) + sizeof(SeqPayload) || h.payload_len < sizeof(SeqPayload)) return;
 
-    SeqNum seq = get_u64(data + sizeof(PacketHeader));
+    uint64_t raw_seq = 0;
+    std::memcpy(&raw_seq, data + sizeof(PacketHeader), sizeof(raw_seq));
+    SeqNum seq = ntoh64(raw_seq);
 
     if(h.type == MsgType::RetransmitReq){
         // Retransmiting packet
@@ -167,11 +168,6 @@ void Sequencer::prune_history_locked(){
 
 void Sequencer::send_raw(const std::vector<uint8_t>& payload){
     if(!m_sock.valid()) return;
-
-    sockaddr_in d{};
-    d.sin_family = AF_INET;
-    d.sin_port = htons(m_ip_group_port);
-    inet_pton(AF_INET, m_ip_group.c_str(), &d.sin_addr);
     m_sock.send_to(payload.data(), payload.size(), m_ip_group, m_ip_group_port);
 }
 
@@ -221,8 +217,7 @@ std::vector<std::vector<uint8_t>> HoldBackQueue::collect_nacks_locked(){
         if(it != m_last_nack.end() && now - it->second < std::chrono::milliseconds(200)) continue;
         m_last_nack[gap] = now;
 
-        SeqPayload payload;
-        put_u64(gap, &payload.seq_num);
+        SeqPayload payload = {.seq_num = hton64(gap)};
         out.push_back(build_packet(MsgType::RetransmitReq, m_local_id, &payload, sizeof(payload)));
     }
     return out;
@@ -266,8 +261,7 @@ void HoldBackQueue::broadcast_ack(){
     {
         std::lock_guard<std::mutex> lk(m_mtx);
         if(!m_synced) return;
-        SeqPayload payload;
-        put_u64(m_expected - 1, &payload.seq_num);
+        SeqPayload payload = {.seq_num = hton64(m_expected - 1)};
         pkt = build_packet(MsgType::SeqAck, m_local_id, &payload, sizeof(payload));
     }
     if(m_send) m_send(pkt);
@@ -300,7 +294,9 @@ void HoldBackQueue::on_packet(const uint8_t* data, size_t len){
     }
     if(len < sizeof(PacketHeader) + h.payload_len) return;
 
-    SeqNum seq = get_u64(data + sizeof(PacketHeader));
+    uint64_t raw_seq = 0;
+    std::memcpy(&raw_seq, data + sizeof(PacketHeader), sizeof(raw_seq));
+    SeqNum seq = ntoh64(raw_seq);
     std::vector<uint8_t> pl(data + sizeof(PacketHeader),
                             data + sizeof(PacketHeader) + h.payload_len);
 
@@ -342,7 +338,7 @@ void HoldBackQueue::on_packet(const uint8_t* data, size_t len){
 void HoldBackQueue::start(const std::string& mcast_group, uint16_t mcast_port){
     m_ip_group = mcast_group;
     m_ip_group_port = mcast_port;
-    m_sock = make_mcast_socket(m_ip_group, m_ip_group_port);
+    m_sock = Socket::mcast_duplex(m_ip_group, m_ip_group_port);
     m_running = true;
     m_thr = std::thread(&HoldBackQueue::recv_loop, this);
 }
@@ -356,12 +352,7 @@ void HoldBackQueue::stop(){
 // Raw send
 void HoldBackQueue::send_raw(const std::vector<uint8_t>& payload){
     if(!m_sock.valid()) return;
-
-    sockaddr_in d{};
-    d.sin_family = AF_INET;
-    d.sin_port   = htons(m_ip_group_port);
-    inet_pton(AF_INET, m_ip_group.c_str(), &d.sin_addr);
-    sendto(m_sock.fd(), payload.data(), payload.size(), 0, (sockaddr*)&d, sizeof(d));
+    m_sock.send_to(payload.data(), payload.size(), m_ip_group, m_ip_group_port);
 }
 
 void HoldBackQueue::recv_loop(){

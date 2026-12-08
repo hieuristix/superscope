@@ -89,8 +89,8 @@ void Discovery::reply_leader(const Endpoint& target, const Endpoint& leader_tcp)
         .hb_port  = 0,
     };
     std::strncpy(p.tcp_ip, leader_tcp.ip.c_str(), 15);
-    udp_send(m_sock, build_packet(MsgType::LeaderAnnounce, m_id, &p, sizeof(p)), target.ip,
-             target.port);
+    auto pkt = build_packet(MsgType::LeaderAnnounce, m_id, &p, sizeof(p));
+    m_sock.send_to(pkt.data(), pkt.size(), target.ip, target.port);
 }
 
 bool Discovery::poll_once(OnJoin        on_join,
