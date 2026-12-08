@@ -251,7 +251,7 @@ void ServerNode::on_fail(NodeId dead) {
     if (leader_dead) transition(NodeState::Electing);
     sync_protocols();
 
-    if (leader_dead) {
+    if (leader_dead && m_state == NodeState::Electing) {
         m_elec->start_election();
     } else if (m_state == NodeState::Leader) {
         m_disc->broadcast_view(build_tree_view());

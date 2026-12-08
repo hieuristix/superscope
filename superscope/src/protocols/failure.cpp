@@ -10,7 +10,10 @@
 namespace ss {
 
 FailureDetector::FailureDetector(NodeId local_id, const Endpoint& bind_ep, OnNodeFailed on_fail)
-    : m_local_id(local_id), m_bind_ep(bind_ep), m_on_fail(std::move(on_fail)) {}
+    : m_local_id(local_id), m_bind_ep(bind_ep), m_on_fail(std::move(on_fail)) {
+    HbPayload payload = {.sender_id = htonl(local_id)};
+    m_hb_pkt = build_packet(MsgType::Heartbeat, local_id, &payload, sizeof(payload));
+}
 
 FailureDetector::~FailureDetector() {
     stop();
@@ -52,14 +55,12 @@ void FailureDetector::update_peers(const std::vector<NodeInfo>& peers) {
     for (const auto& peer : peers) {
         if (peer.id == m_local_id) continue;
 
-        auto it = m_peers.find(peer.id);
-
-        if (it != m_peers.end()) {
-            updated.emplace(peer.id, it->second);
-            updated.at(peer.id).info = peer;
-        } else {
-            updated.emplace(peer.id, PeerState{peer, now, false});
+        PeerState state{peer.hb, now, false};
+        if (auto it = m_peers.find(peer.id); it != m_peers.end()) {
+            state.last_seen = it->second.last_seen;
+            state.failed    = it->second.failed;
         }
+        updated.emplace(peer.id, std::move(state));
     }
 
     m_peers = std::move(updated);
@@ -76,41 +77,17 @@ bool FailureDetector::is_alive(NodeId id) const {
 }
 
 void FailureDetector::send_heartbeats() {
-    PacketHeader header{};
-    header.magic[0] = 'S';
-    header.magic[1] = 'S';
-    header.type = MsgType::Heartbeat;
-    header.sender_id = m_local_id;
-    header.payload_len = sizeof(HbPayload);
-
-    auto packet = encode_header(header);
-
-    HbPayload payload{};
-    payload.sender_id = htonl(m_local_id);
-
-    const auto* bytes =
-        reinterpret_cast<const uint8_t*>(&payload);
-
-    packet.insert(packet.end(), bytes, bytes + sizeof(payload));
-
-    std::lock_guard<std::mutex> lk(m_mtx);
-
-    for (const auto& [id, peer] : m_peers) {
-        if (peer.failed) continue;
-
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(peer.info.hb.port);
-
-        if (inet_pton(AF_INET, peer.info.hb.ip.c_str(),
-                      &addr.sin_addr) != 1) {
-            continue;
+    std::vector<Endpoint> targets;
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        targets.reserve(m_peers.size());
+        for (const auto& [_, peer] : m_peers) {
+            if (!peer.failed) targets.push_back(peer.hb);
         }
+    }
 
-        sendto(m_socket.fd(), packet.data(), packet.size(),
-               MSG_DONTWAIT,
-               reinterpret_cast<sockaddr*>(&addr),
-               sizeof(addr));
+    for (const auto& ep : targets) {
+        m_socket.send_to(m_hb_pkt.data(), m_hb_pkt.size(), ep.ip, ep.port);
     }
 }
 

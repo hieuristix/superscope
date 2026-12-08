@@ -36,25 +36,37 @@ struct FailureDetector {
     bool is_alive(NodeId id) const;
 
 private:
-    // unique id of the local satellite
-    NodeId m_local_id;
     using Clock = std::chrono::steady_clock;
 
     struct PeerState {
-        NodeInfo info;
+        Endpoint hb;
         Clock::time_point last_seen;
         bool failed{false};
     };
 
+    // run periodic heartbeat send, receive, and timeout checks
     void monitor_loop();
+
+    // send a heartbeat datagram to every active peer
     void send_heartbeats();
+
+    // drain incoming heartbeat packets and refresh peer timestamps
     void receive_heartbeats();
+
+    // mark timed-out peers as failed and invoke the failure callback
     void check_failures();
+
+    // unique id of the local satellite
+    NodeId m_local_id;
+
     // local endpoint for liveness traffic
     Endpoint m_bind_ep;
 
     // callback invoked when a peer fails
     OnNodeFailed m_on_fail;
+
+    // pre-encoded heartbeat packet reused on every send
+    std::vector<uint8_t> m_hb_pkt;
 
     // heartbeat communication socket
     Socket m_socket;
