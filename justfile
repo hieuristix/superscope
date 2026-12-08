@@ -74,7 +74,7 @@ kill_all_server:
     -ids=$({{container_ps}}); [ -n "$ids" ] && {{container_rm}} $ids
 
 kill_all_client:
-    -pkill -f "build/superscope/client"
+    -pkill -f "build.*/superscope/client"
 
 kill_all_all: kill_all_server kill_all_client
 
@@ -83,14 +83,14 @@ kill action target="all":
 
 # Test targets (e.g. `just test election`)
 test_election:
-    cmake -B build
-    cmake --build build --target test_election -j
-    ./build/superscope/tests/test_election
+    cmake -B build-net -DSS_NET_ONLY=ON
+    cmake --build build-net --target test_election -j
+    ./build-net/superscope/tests/test_election
 
 test_sequencer:
-    cmake -B build
-    cmake --build build --target test_sequencer -j
-    ./build/superscope/tests/test_sequencer
+    cmake -B build-net -DSS_NET_ONLY=ON
+    cmake --build build-net --target test_sequencer -j
+    ./build-net/superscope/tests/test_sequencer
 
 test target:
     just test_{{target}}
