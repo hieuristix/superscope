@@ -390,8 +390,8 @@ void ServerNode::transition(NodeState s) { m_state = s; }
 void ServerNode::become_leader() {
     if (m_leader) {
         transition(NodeState::Leader);
-         m_leader->update_members(all_ids());
-         return;
+        m_leader->update_members(all_ids());
+        return;
     }
     if (m_worker) { m_worker->stop(); m_worker.reset(); }
     transition(NodeState::Leader);
@@ -446,12 +446,13 @@ void ServerNode::on_fail(NodeId dead) {
 
     SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
 
+    NodeId lid = m_leader_id.load();
+    bool leader_dead = (dead == lid || lid == 0);
     remove_member(dead);
+    if (leader_dead) transition(NodeState::Electing);
     sync_protocols();
 
-    NodeId lid = m_leader_id.load();
-    if (dead == lid || lid == 0) {
-        transition(NodeState::Electing);
+    if (leader_dead) {
         m_elec->start_election();
     } else if (m_state == NodeState::Leader) {
         m_disc->broadcast_view(build_tree_view());
