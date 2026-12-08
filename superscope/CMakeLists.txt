@@ -11,6 +11,7 @@ set(LIB_SOURCES
   src/imaging.cpp
   src/binding.cpp
   src/impl.cpp
+  src/network/types.cpp
   src/network/messages.cpp
   src/network/framing.cpp
   src/network/socket.cpp
