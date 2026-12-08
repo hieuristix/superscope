@@ -3,6 +3,7 @@
 #include <fstream>
 
 #include "imaging.h"
+#include "logger.h"
 
 int main() {
   const std::filesystem::path root{SS_ROOT_DIR};

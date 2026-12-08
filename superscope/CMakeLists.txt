@@ -15,9 +15,9 @@ set(LIB_SOURCES
   src/network/framing.cpp
   src/network/socket.cpp
   src/network/topology.cpp
-  src/sensor.cpp
-  src/stitcher.cpp
   src/server.cpp
+  src/server/leader.cpp
+  src/server/worker.cpp
   src/client.cpp
   src/protocols/discovery.cpp
   src/protocols/failure.cpp

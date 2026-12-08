@@ -1,12 +1,19 @@
+#include "imaging.h"
+
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define TINYEXR_USE_MINIZ 0
 #define TINYEXR_USE_STB_ZLIB 1
 #define TINYEXR_IMPLEMENTATION
-#include "imaging.h"
+#include <stb_image.h>
+#include <stb_image_write.h>
+#include <tinyexr.h>
+#include <glm/glm.hpp>
+#include "logger.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <random>
 
@@ -216,6 +223,19 @@ void tone_mapping(const Image& image, std::vector<uint8_t>& out) {
     float gamma = std::pow(mapped, 1.0f / 2.2f);
     out[i] = static_cast<uint8_t>(std::clamp(gamma * 255.0f, 0.0f, 255.0f));
   }
+}
+
+std::vector<uint8_t> encode_ppm(const Image& image) {
+  char hdr[64];
+  int hlen = std::snprintf(hdr, sizeof(hdr), "P6\n%u %u\n255\n", image.width, image.height);
+  std::vector<uint8_t> rgb;
+  tone_mapping(image, rgb);
+
+  std::vector<uint8_t> out;
+  out.reserve(static_cast<size_t>(hlen) + rgb.size());
+  out.insert(out.end(), reinterpret_cast<uint8_t*>(hdr), reinterpret_cast<uint8_t*>(hdr) + hlen);
+  out.insert(out.end(), rgb.begin(), rgb.end());
+  return out;
 }
 
 void save_image(const std::filesystem::path& path, const Image& image) {

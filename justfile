@@ -87,5 +87,10 @@ test_election:
     cmake --build build --target test_election -j
     ./build/superscope/tests/test_election
 
+test_sequencer:
+    cmake -B build
+    cmake --build build --target test_sequencer -j
+    ./build/superscope/tests/test_sequencer
+
 test target:
     just test_{{target}}
