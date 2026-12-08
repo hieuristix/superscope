@@ -3,13 +3,8 @@
 #include <filesystem>
 #include <vector>
 
-#include <stb_image.h>
-#include <stb_image_write.h>
-#define TINYEXR_USE_MINIZ 0
-#define TINYEXR_USE_STB_ZLIB 1
-#include <tinyexr.h>
-#include <glm/glm.hpp>
-#include "logger.h"
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 
 struct Image {
   uint32_t width{0};
@@ -74,6 +69,9 @@ void capture(const glm::vec2& position,
 void load_image(const std::filesystem::path& path, Image& image);
 
 void tone_mapping(const Image& image, std::vector<uint8_t>& out);
+
+// tone-map an rgb image and encode it as a binary ppm (p6) byte buffer
+std::vector<uint8_t> encode_ppm(const Image& image);
 
 void save_image(const std::filesystem::path& path, const Image& image);
 

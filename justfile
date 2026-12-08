@@ -5,7 +5,7 @@ mount_suffix := if os() == "linux" { ":z" } else { "" }
 # Rootless Podman isolates the default network, so containers need the bridge
 network_flag := if os() == "linux" { "--network podman" } else { "" }
 container_rm := if os() == "linux" { "podman rm -f" } else { "container delete --force" }
-container_ps := if os() == "linux" { "podman ps -a -q" } else { "container ls -a -q" }
+container_ps := if os() == "linux" { "podman ps -a -q --filter ancestor=superscope-dev" } else { "container ls -a | awk 'NR > 1 && index($2, \"superscope-dev\") {print $1}'" }
 
 # Compile superscope with ray cast on
 superscope:
@@ -70,11 +70,11 @@ run target *args:
 
 # Kill targets (e.g. `just kill all`, `just kill all server`, `just kill all client`)
 kill_all_server:
-    -pkill -f "build/superscope/server"
-    -{{container_rm}} $({{container_ps}})
+    -pkill -f "build.*/superscope/server"
+    -ids=$({{container_ps}}); [ -n "$ids" ] && {{container_rm}} $ids
 
 kill_all_client:
-    -pkill -f "build/superscope/client"
+    -pkill -f "build.*/superscope/client"
 
 kill_all_all: kill_all_server kill_all_client
 

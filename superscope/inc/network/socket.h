@@ -1,6 +1,6 @@
 #pragma once
-#include "network/types.h"
 #include <string>
+#include "network/types.h"
 
 namespace ss {
 
@@ -54,7 +54,15 @@ struct Socket {
     // create a udp socket bound to port and joined to a multicast group
     static Socket mcast_recv(const std::string& group, uint16_t port);
 
-private:
+    // create a *bidirectional* multicast udp socket
+    static Socket mcast_duplex(const std::string& group,
+                               uint16_t           port,
+                               bool               broadcast = false,
+                               uint8_t            ttl       = 1);
+
+    void send_to(const void* data, size_t len, const std::string& ip, uint16_t port) const;
+
+ private:
     // owned posix socket descriptor (-1 when closed)
     int m_fd{-1};
 };
@@ -62,4 +70,4 @@ private:
 // detect the first non-loopback ipv4 address on this host, or fallback to 127.0.0.1
 std::string detect_local_ipv4();
 
-} // namespace ss
+}  // namespace ss

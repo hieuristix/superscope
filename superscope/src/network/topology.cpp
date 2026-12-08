@@ -21,7 +21,8 @@ void RingTopology::remove_member(NodeId id) {
 
 void RingTopology::set_members(const std::vector<NodeInfo>& members) {
     std::lock_guard<std::mutex> lk(m_mtx);
-    m_order.clear(); m_info.clear();
+    m_order.clear();
+    m_info.clear();
     for (const auto& m : members) {
         if (m_info.count(m.id)) continue;
         m_info[m.id] = m;
@@ -44,8 +45,6 @@ std::optional<Endpoint> RingTopology::next_hop() const {
     return m_info.at(m_order[(i + 1) % m_order.size()]).tcp;
 }
 
-std::optional<Endpoint> RingTopology::upstream_hop() const { return next_hop(); }
-
 std::vector<NodeInfo> RingTopology::peers() const {
     std::lock_guard<std::mutex> lk(m_mtx);
     std::vector<NodeInfo> out;
@@ -65,10 +64,59 @@ std::vector<NodeId> RingTopology::all_ids() const {
 
 std::vector<NodeInfo> RingTopology::all_members() const {
     std::lock_guard<std::mutex> lk(m_mtx);
+
     std::vector<NodeInfo> out;
     out.reserve(m_order.size());
-    for (NodeId id : m_order) out.push_back(m_info.at(id));
+    for (NodeId id : m_order)
+        out.push_back(m_info.at(id));
     return out;
 }
 
-} // namespace ss
+BinaryTreeTopology::BinaryTreeTopology(NodeId local_id) : m_local_id(local_id) {}
+
+void BinaryTreeTopology::build(NodeId root_id, const std::vector<NodeInfo>& members) {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_nodes.clear();
+    m_nodes.reserve(members.size());
+    for (const auto& m : members)
+        if (m.id == root_id) m_nodes.push_back(m);
+    for (const auto& m : members)
+        if (m.id != root_id) m_nodes.push_back(m);
+}
+
+void BinaryTreeTopology::set_tree(const std::vector<NodeInfo>& ordered) {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_nodes = ordered;
+}
+
+std::optional<NodeInfo> BinaryTreeTopology::parent() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+
+    int i = local_index();
+    if (i <= 0) return std::nullopt;
+    return m_nodes[(i - 1) / 2];
+}
+
+std::vector<NodeInfo> BinaryTreeTopology::children() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    std::vector<NodeInfo> out;
+    int i = local_index();
+    if (i < 0) return out;
+    int n = (int)m_nodes.size();
+    if (2 * i + 1 < n) out.push_back(m_nodes[2 * i + 1]);
+    if (2 * i + 2 < n) out.push_back(m_nodes[2 * i + 2]);
+    return out;
+}
+
+std::vector<NodeInfo> BinaryTreeTopology::all_members() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    return m_nodes;
+}
+
+int BinaryTreeTopology::local_index() const {
+    for (int i = 0; i < (int)m_nodes.size(); ++i)
+        if (m_nodes[i].id == m_local_id) return i;
+    return -1;
+}
+
+}  // namespace ss

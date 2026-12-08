@@ -7,63 +7,31 @@
 
 namespace ss {
 
-// abstract routing topology for swarm membership and neighbor lookups
-struct ITopology {
-    virtual ~ITopology() = default;
-
-    // insert a member if not already present
-    virtual void add_member(const NodeInfo& info) = 0;
-
-    // remove a member by id
-    virtual void remove_member(NodeId id) = 0;
-
-    // replace the entire membership list
-    virtual void set_members(const std::vector<NodeInfo>& members) = 0;
-
-    // return the next hop tcp endpoint for election token forwarding
-    virtual std::optional<Endpoint> next_hop() const = 0;
-
-    // return the upstream tcp endpoint for tile aggregation forwarding
-    virtual std::optional<Endpoint> upstream_hop() const = 0;
-
-    // return the immediate neighbor nodes to monitor with heartbeats
-    virtual std::vector<NodeInfo> peers() const = 0;
-
-    // return all active member ids
-    virtual std::vector<NodeId> all_ids() const = 0;
-
-    // return full node info for all active members
-    virtual std::vector<NodeInfo> all_members() const = 0;
-};
-
 // unidirectional logical ring ordered by ascending node id
-struct RingTopology : ITopology {
+struct RingTopology {
     // create a ring view centered on local_id
     explicit RingTopology(NodeId local_id);
 
     // insert a member and keep the ring sorted by id
-    void add_member(const NodeInfo& info) override;
+    void add_member(const NodeInfo& info);
 
     // remove a member from the ring
-    void remove_member(NodeId id) override;
+    void remove_member(NodeId id);
 
     // replace all members and sort the ring
-    void set_members(const std::vector<NodeInfo>& members) override;
+    void set_members(const std::vector<NodeInfo>& members);
 
     // return the clockwise successor tcp endpoint
-    std::optional<Endpoint> next_hop() const override;
-
-    // return the upstream aggregation target (clockwise successor)
-    std::optional<Endpoint> upstream_hop() const override;
+    std::optional<Endpoint> next_hop() const;
 
     // return predecessor and successor node info
-    std::vector<NodeInfo> peers() const override;
+    std::vector<NodeInfo> peers() const;
 
     // return sorted list of all member ids
-    std::vector<NodeId> all_ids() const override;
+    std::vector<NodeId> all_ids() const;
 
     // return sorted list of all member node info
-    std::vector<NodeInfo> all_members() const override;
+    std::vector<NodeInfo> all_members() const;
 
 private:
     // find the index of this node in m_order (-1 if absent)
@@ -78,7 +46,41 @@ private:
     // lookup table from node id to full endpoints
     std::unordered_map<NodeId, NodeInfo> m_info;
 
-    // guards concurrent access from discovery, election, and bootstrap threads
+    // guards concurrent access across server threads
+    mutable std::mutex m_mtx;
+};
+
+// complete binary tree stored in a flat array (index 0 is the leader)
+struct BinaryTreeTopology {
+    // create a binary tree view centered on local_id
+    explicit BinaryTreeTopology(NodeId local_id);
+
+    // build tree with root_id at index 0 and all other members after it
+    void build(NodeId root_id, const std::vector<NodeInfo>& members);
+
+    // adopt a pre-built tree broadcast from the leader as-is
+    void set_tree(const std::vector<NodeInfo>& ordered);
+
+    // return parent node info, or nullopt if this node is the root
+    std::optional<NodeInfo> parent() const;
+
+    // return 0, 1, or 2 child nodes of this node
+    std::vector<NodeInfo> children() const;
+
+    // return all members in level-order (index 0 is root)
+    std::vector<NodeInfo> all_members() const;
+
+private:
+    // find the index of this node in m_nodes (-1 if absent)
+    int local_index() const;
+
+    // id of the local satellite
+    NodeId m_local_id{0};
+
+    // level-order binary tree array (index 0 is root)
+    std::vector<NodeInfo> m_nodes;
+
+    // guards concurrent access across server threads
     mutable std::mutex m_mtx;
 };
 
