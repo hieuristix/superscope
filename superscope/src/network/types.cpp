@@ -2,8 +2,8 @@
 
 namespace ss {
 
-uint16_t port_for_node(const std::string& ip, uint16_t base, NodeId id) {
-    return (ip == "127.0.0.1") ? static_cast<uint16_t>(base + id) : base;
+uint16_t port_for_node(uint16_t base, NodeId id) {
+    return static_cast<uint16_t>(base + (id % 1000));
 }
 
 } // namespace ss

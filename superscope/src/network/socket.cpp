@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -97,6 +98,7 @@ Socket Socket::udp_listener(uint16_t port, bool broadcast) {
 }
 
 std::string detect_local_ipv4() {
+    if (const char* env_ip = std::getenv("SS_BIND_IP"); env_ip && *env_ip) return env_ip;
     ifaddrs* ifa = nullptr;
     if (getifaddrs(&ifa) != 0) return "127.0.0.1";
     std::string result = "127.0.0.1";

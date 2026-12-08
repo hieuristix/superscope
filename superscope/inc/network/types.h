@@ -94,7 +94,7 @@ static constexpr const char* kMulticastGroup = "239.0.0.1";
 // subnet broadcast address for discovery fallback
 static constexpr const char* kBroadcastAddr  = "255.255.255.255";
 
-// compute per-node port on localhost, or shared base port on separate hosts
-uint16_t port_for_node(const std::string& ip, uint16_t base, NodeId id);
+// compute deterministic per-node port offset from base using node id
+uint16_t port_for_node(uint16_t base, NodeId id);
 
 } // namespace ss

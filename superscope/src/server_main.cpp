@@ -26,14 +26,17 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc - 1; ++i) {
         std::string arg = argv[i];
         if (arg == "--id")        id = (NodeId)std::stoul(argv[++i]);
-        else if (arg == "--ip")   ip = argv[++i];
+        else if (arg == "--ip") {
+            ip = argv[++i];
+            setenv("SS_BIND_IP", ip.c_str(), 1);
+        }
         else if (arg == "--alt")  orbit.altitude_km     = std::stod(argv[++i]);
         else if (arg == "--inc")  orbit.inclination_deg = std::stod(argv[++i]);
         else if (arg == "--anom") orbit.anomaly_deg     = std::stod(argv[++i]);
     }
 
-    uint16_t tcp_port = port_for_node(ip, kRingTcpBase, id);
-    uint16_t hb_port  = port_for_node(ip, kHbPortBase, id);
+    uint16_t tcp_port = port_for_node(kRingTcpBase, id);
+    uint16_t hb_port  = port_for_node(kHbPortBase, id);
 
     Endpoint tcp = {.ip = ip, .port = tcp_port};
     Endpoint hb  = {.ip = ip, .port = hb_port};
