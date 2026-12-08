@@ -51,7 +51,8 @@ target_link_libraries(server PRIVATE superscope_core)
 add_executable(client src/client_main.cpp src/client/repl.cpp)
 target_link_libraries(client PRIVATE superscope_core)
 
-add_executable(launcher src/launcher.cpp)
+add_executable(launcher src/launcher_main.cpp src/launcher.cpp src/launcher/repl.cpp)
+target_include_directories(launcher PRIVATE inc)
 target_compile_definitions(launcher PRIVATE SS_ROOT_DIR="${CMAKE_SOURCE_DIR}")
 
 add_executable(test_capture_direct src/main.cpp ${LIB_SOURCES})

@@ -56,8 +56,8 @@ run_viewer: viewer
 run_client: client
     ./build-net/superscope/client
 
-run_launcher: launcher linux
-    ./build-net/superscope/launcher
+run_launcher *args: launcher linux
+    ./build-net/superscope/launcher {{args}}
 
 run_container name id: linux
     {{container_cli}} run -d --name {{name}} {{network_flag}} -v "{{justfile_directory()}}:/src{{mount_suffix}}" superscope-dev /src/build-linux/superscope/server --id {{id}}
