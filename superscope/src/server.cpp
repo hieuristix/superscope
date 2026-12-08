@@ -446,13 +446,15 @@ void ServerNode::on_fail(NodeId dead) {
 
     SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
 
-    bool leader_died = (dead == m_leader_id.load() || m_leader_id.lead() == 0);
     remove_member(dead);
-    if (leader_died) transition(NodeState::Electing);
     sync_protocols();
 
-    if (m_state == NodeState::Electing) {
+    NodeId lid = m_leader_id.load();
+    if (dead == lid || lid == 0) {
+        transition(NodeState::Electing);
         m_elec->start_election();
+    } else if (m_state == NodeState::Leader) {
+        m_disc->broadcast_view(build_tree_view());
     }
 }
 
