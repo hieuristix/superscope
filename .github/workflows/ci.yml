@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure CMake (net-only)
+        run: cmake -B build -DSS_NET_ONLY=ON
+
+      - name: Build server, client, and tests
+        run: cmake --build build --target server client test_election test_sequencer -j
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
