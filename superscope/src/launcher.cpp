@@ -66,13 +66,10 @@ bool Launcher::spawn_container(const std::string& name,
     std::vector<std::string> cmd = {kContainerCli, "run", "-d", "--name", name};
 #ifdef __linux__
     cmd.insert(cmd.end(), {"--network", "podman"});
-    cmd.insert(cmd.end(), {"-v", m_root + ":/src:z"});
-#else
-    cmd.insert(cmd.end(), {"-v", m_root + ":/src"});
 #endif
     cmd.insert(cmd.end(), {
-                              "superscope-dev",
-                              "/src/build-linux/superscope/server",
+                              "superscope",
+                              "server",
                               "--id",
                               std::to_string(id),
                               "--alt",
@@ -93,7 +90,7 @@ bool Launcher::spawn_native(const std::string& name,
                             pid_t& out_pid) const {
     std::string bin = m_root + "/build-net/superscope/server";
     if (!std::filesystem::exists(bin)) {
-        std::cerr << "Missing server binary at " << bin << " (run `just compile server` first).\n";
+        std::cerr << "Missing server binary at " << bin << " (run `just server` first).\n";
         return false;
     }
 

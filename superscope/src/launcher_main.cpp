@@ -22,7 +22,7 @@ int main(int argc, char* argv[]) {
     using namespace ss;
 
     uint32_t offset = 0;
-    bool lan = false;
+    bool lan = true;
     std::string bind_ip;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -32,8 +32,8 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Invalid --offset value.\n";
                 return 1;
             }
-        } else if (arg == "--lan") {
-            lan = true;
+        } else if (arg == "--container") {
+            lan = false;
         } else if (arg == "--ip") {
             if (i + 1 >= argc) {
                 std::cerr << "Missing value for --ip.\n";
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
             }
             bind_ip = argv[++i];
         } else {
-            std::cerr << "Unknown argument: " << arg << "\nUsage: launcher [--offset <uint32>] [--lan] [--ip <ipv4>]\n";
+            std::cerr << "Unknown argument: " << arg << "\nUsage: launcher [--offset <uint32>] [--container] [--ip <ipv4>]\n";
             return 1;
         }
     }

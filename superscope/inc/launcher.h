@@ -71,7 +71,7 @@ struct Launcher {
     // kill one or more native satellite processes
     bool kill_native(const std::vector<uint32_t>& ids);
 
-    // repository root mounted into containers at /src
+    // repository root containing build-net/superscope/server for lan mode
     std::string m_root;
 
     // manual id offset so multiple launchers do not collide

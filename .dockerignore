@@ -1,8 +1,12 @@
 build/
 build-linux/
+build-net/
 .git/
-assets/
+.cache/
+assets/earth_bluemarble.jpg
+assets/starmap_2020_8k.exr
 captures/
 ext/xev/
 viewer/
 .DS_Store
+*.ppm
