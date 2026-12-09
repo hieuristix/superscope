@@ -61,6 +61,12 @@ struct JoinPayload {
 
     // heartbeat port in network byte order
     uint16_t hb_port;
+
+    // tile aggregation port in network byte order
+    uint16_t tile_port;
+
+    // alignment padding
+    uint16_t _pad;
 };
 
 // payload for a udp heartbeat packet

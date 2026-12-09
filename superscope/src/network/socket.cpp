@@ -34,6 +34,14 @@ void Socket::close() {
     }
 }
 
+uint16_t Socket::local_port() const {
+    if (m_fd < 0) return 0;
+    sockaddr_in a{};
+    socklen_t   len = sizeof(a);
+    if (getsockname(m_fd, (sockaddr*)&a, &len) < 0) return 0;
+    return ntohs(a.sin_port);
+}
+
 static void set_opt(int fd, int lvl, int opt, int val = 1) {
     setsockopt(fd, lvl, opt, &val, sizeof(val));
 }
@@ -83,10 +91,13 @@ Socket Socket::udp_listener(uint16_t port, bool broadcast) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
     Socket s(fd);
-    set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
+    // port 0 must get a unique port; reuse options let the kernel hand out one in use
+    if (port != 0) {
+        set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
 #ifdef SO_REUSEPORT
-    set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
+        set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
 #endif
+    }
     if (broadcast) set_opt(fd, SOL_SOCKET, SO_BROADCAST);
     sockaddr_in a{};
     a.sin_family      = AF_INET;

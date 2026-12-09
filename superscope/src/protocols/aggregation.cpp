@@ -176,7 +176,7 @@ void Aggregator::fold_left(Tile& a, const Tile& b) {
 }
 
 Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {
-    return {.ip = info.tcp.ip, .port = port_for_node(kTilePortBase, info.id)};
+    return {.ip = info.tcp.ip, .port = info.tile_port};
 }
 
 }  // namespace ss

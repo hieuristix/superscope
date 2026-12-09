@@ -8,8 +8,7 @@ namespace ss {
 LauncherRepl::LauncherRepl(Launcher& launcher) : m_launcher(launcher) {}
 
 void LauncherRepl::run() {
-    std::cout << "Launcher ready (mode=" << (m_launcher.lan() ? "native" : "container")
-              << ", offset=" << m_launcher.offset();
+    std::cout << "Launcher ready (mode=" << (m_launcher.lan() ? "native" : "container");
     if (!m_launcher.bind_ip().empty()) std::cout << ", ip=" << m_launcher.bind_ip();
     std::cout << "). Type 'help' for commands.\n> " << std::flush;
     std::string line;

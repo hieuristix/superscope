@@ -34,6 +34,12 @@ struct ServerNode {
     // return the current lifecycle state of this node
     NodeState state() const { return m_state.load(); }
 
+    // return the local tcp endpoint actually bound (valid after start)
+    const Endpoint& tcp_endpoint() const { return m_tcp; }
+
+    // return the local heartbeat endpoint actually bound (valid after start)
+    const Endpoint& hb_endpoint() const { return m_hb; }
+
  private:
     // transition the lifecycle state of this node
     void transition(NodeState s);
@@ -56,7 +62,7 @@ struct ServerNode {
     // switch into leader or worker role once an election finishes
     void on_elected(NodeId leader);
 
-    // insert a member into m_members; return true if newly added
+    // insert or refresh a member in m_members; return true if new or changed
     bool add_member(const NodeInfo& info);
 
     // remove a member from m_members by id
@@ -106,6 +112,12 @@ struct ServerNode {
 
     // udp discovery protocol handler
     std::unique_ptr<Discovery> m_disc;
+
+    // udp port used for discovery traffic
+    uint16_t m_disc_port;
+
+    // tcp port of the active leader's client listener (0 when not leader)
+    std::atomic<uint16_t> m_client_port{0};
 
     // failure detector
     std::unique_ptr<FailureDetector> m_fd;

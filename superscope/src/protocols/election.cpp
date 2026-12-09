@@ -64,6 +64,10 @@ void Election::start(uint16_t tcp_port) {
     m_thr     = std::thread(&Election::recv_loop, this);
 }
 
+uint16_t Election::bound_port() const {
+    return m_srv.local_port();
+}
+
 void Election::stop() {
     m_running = false;
     m_srv.close();

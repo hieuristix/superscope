@@ -35,6 +35,9 @@ struct NodeInfo {
 
     // udp endpoint for heartbeat pulses
     Endpoint hb;
+
+    // tcp port this node's aggregator is listening on (os-assigned)
+    uint16_t tile_port{0};
 };
 
 // orbital position of a satellite
@@ -67,20 +70,8 @@ struct CameraFOV {
 // default udp port for discovery (This is shared)
 static constexpr uint16_t kDiscoveryPort   = 9000;
 
-// base tcp port for lcr ring election
-static constexpr uint16_t kRingTcpBase     = 10000;
-
-// base udp port for heartbeats
-static constexpr uint16_t kHbPortBase      = 11000;
-
 // udp port for ordered capture multicast
 static constexpr uint16_t kMulticastPort   = 12000;
-
-// base tcp port for receiving aggregated tiles
-static constexpr uint16_t kTilePortBase    = 13000;
-
-// default tcp port for client connections to the leader (This is shared)
-static constexpr uint16_t kClientPort      = 8000;
 
 // interval between heartbeat pulses in milliseconds
 static constexpr int kHbIntervalMs         = 500;
@@ -93,8 +84,5 @@ static constexpr const char* kMulticastGroup = "239.0.0.1";
 
 // subnet broadcast address for discovery fallback
 static constexpr const char* kBroadcastAddr  = "255.255.255.255";
-
-// compute deterministic per-node port offset from base using node id
-uint16_t port_for_node(uint16_t base, NodeId id);
 
 } // namespace ss

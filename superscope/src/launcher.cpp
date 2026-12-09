@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <utility>
 
 namespace ss {
@@ -46,12 +47,10 @@ static int run_cmd(const std::vector<std::string>& args) {
     return status;
 }
 
-Launcher::Launcher(std::string root, uint32_t offset, bool lan, std::string bind_ip)
+Launcher::Launcher(std::string root, bool lan, std::string bind_ip)
     : m_root(std::move(root))
-    , m_offset(offset)
     , m_lan(lan)
     , m_bind_ip(std::move(bind_ip))
-    , m_next_id(offset + 1)
     , m_rng(std::random_device{}()) {}
 
 Launcher::~Launcher() {
@@ -199,14 +198,14 @@ std::vector<uint32_t> Launcher::up(uint32_t count) {
     std::uniform_real_distribution<double> alt_dist(300.0, 1200.0);
     std::uniform_real_distribution<double> inc_dist(0.0, 180.0);
     std::uniform_real_distribution<double> anom_dist(0.0, 360.0);
+    std::uniform_int_distribution<uint32_t> id_dist(1, std::numeric_limits<uint32_t>::max());
 
     spawned.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-        if (m_next_id == 0) {
-            std::cerr << "Node ID space exhausted.\n";
-            break;
-        }
-        uint32_t    id   = m_next_id++;
+        uint32_t id;
+        do {
+            id = id_dist(m_rng);
+        } while (m_containers.count(id) || m_pids.count(id));
         std::string name = "sat-" + std::to_string(id);
         bool        ok   = false;
         if (m_lan) {

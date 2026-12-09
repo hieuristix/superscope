@@ -10,8 +10,8 @@ namespace ss {
 
 // manages spawning, tracking, and killing satellites
 struct Launcher {
-    // initialize launcher with project root, optional starting node id offset, lan mode, and bind ip
-    Launcher(std::string root, uint32_t offset = 0, bool lan = false, std::string bind_ip = {});
+    // initialize launcher with project root, lan mode, and bind ip
+    Launcher(std::string root, bool lan = false, std::string bind_ip = {});
 
     // stop and remove any remaining satellites
     ~Launcher();
@@ -36,9 +36,6 @@ struct Launcher {
 
     // return the number of currently tracked satellites
     size_t count() const { return m_containers.size(); }
-
-    // return the configured id offset
-    uint32_t offset() const { return m_offset; }
 
     // return true when running native host processes for multi-machine lan mode
     bool lan() const { return m_lan; }
@@ -74,19 +71,13 @@ struct Launcher {
     // repository root containing build-net/superscope/server for lan mode
     std::string m_root;
 
-    // manual id offset so multiple launchers do not collide
-    uint32_t m_offset;
-
     // when true, launch native server binaries on the host network instead of containers
     bool m_lan;
 
     // optional ipv4 address passed via --ip (and SS_BIND_IP) in lan mode
     std::string m_bind_ip;
 
-    // next node id to assign on `up`
-    uint32_t m_next_id;
-
-    // active satellites keyed by node id (sorted ascending; rbegin is leader)
+    // active satellites keyed by node id (sorted ascending; rbegin is highest local id)
     std::map<uint32_t, std::string> m_containers;
 
     // child pids for active native satellites in lan mode

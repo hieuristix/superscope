@@ -84,18 +84,24 @@ the client REPL answers `leader`, `swarm`, `queue`, and `capture`.
 Bridge-mode container addresses (`10.88.0.0/16` in Podman, `192.168.64.0/24`
 in Apple's `container`) are private to each host. To run a multi-satellite
 swarm across two machines (for example Fedora Linux and macOS) on the same
-LAN, use the native LAN launcher with non-overlapping `--offset` values and
-each machine's LAN IP (`--ip`, or the `SS_BIND_IP` environment variable):
+LAN, use the native LAN launcher with each machine's LAN IP (`--ip`, or the
+`SS_BIND_IP` environment variable):
 
 ```bash
 # Machine 1 (e.g. Fedora Linux)
-just run launcher --offset 0 --ip 192.168.1.10
+just run launcher --ip 192.168.1.10
 > up 5
 
 # Machine 2 (e.g. macOS)
-just run launcher --offset 100 --ip 192.168.1.20
+just run launcher --ip 192.168.1.20
 > up 5
 ```
+
+Node ids are random and per-node TCP/UDP ports are assigned by the OS
+(ephemeral; 32768–60999 on Linux, 49152–65535 on macOS), so machines need no
+id coordination. Only discovery (UDP 9000) and capture multicast (UDP 12000)
+use fixed ports; a firewall rule allowing 1025–65535 on the LAN interface
+covers everything.
 
 `just run launcher` runs native `server` processes from `build-net` and writes
 their logs to `/tmp/superscope-lan/`. From either machine you can monitor the
@@ -109,14 +115,11 @@ just run client --ip <this-machine-lan-ip>
 > capture
 ```
 
-Each satellite derives its ports from `base + (id % 1000)` (`8000–8999`
-client TCP, `10000–10999` election TCP, `11000–11999` heartbeat UDP,
-`13000–13999` tile TCP) and shares UDP multicast ports `9000` (discovery) and
-`12000` (sequencer) via `SO_REUSEPORT`. Satellites run side-by-side on one host
-IP as long as their `id % 1000` values do not collide. Passing `--ip <lan-ip>`
-(or setting `SS_BIND_IP=<lan-ip>`) binds advertised endpoints and IPv4
-multicast to that interface. Native satellites are cleaned up on `down`,
-`quit`, `Ctrl-C`, or `just kill all server`.
+Satellites can run side-by-side on one host IP with no coordination: every
+listener binds its own OS-assigned port, and discovery packets carry the
+ports. Passing `--ip <lan-ip>` (or setting `SS_BIND_IP=<lan-ip>`) binds
+advertised endpoints and IPv4 multicast to that interface. Native satellites
+are cleaned up on `down`, `quit`, `Ctrl-C`, or `just kill all server`.
 
 On Linux, a Podman satellite can also join on the host network:
 
@@ -128,12 +131,13 @@ cross-machine swarm run natively via `just run launcher`.
 
 Discovery and sequencing use UDP multicast (`239.0.0.1` on ports `9000` and
 `12000`), so both machines must be on the same LAN. Fedora's default `firewalld`
-zone allows `1025-65535`; on a restrictive zone open the ranges:
+zone allows `1025-65535`; on a restrictive zone open the fixed ports plus the
+ephemeral range (`32768-60999` on Linux, `49152-65535` on macOS):
 
 ```bash
 sudo firewall-cmd --permanent \
-  --add-port=8000-8999/tcp --add-port=9000/udp --add-port=10000-10999/tcp \
-  --add-port=11000-11999/udp --add-port=12000/udp --add-port=13000-13999/tcp
+  --add-port=9000/udp --add-port=12000/udp \
+  --add-port=32768-60999/tcp --add-port=32768-60999/udp
 sudo firewall-cmd --reload
 ```
 
