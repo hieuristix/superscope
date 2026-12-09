@@ -39,6 +39,9 @@ dependencies. Host builds also refresh `build/compile_commands.json` for clangd.
 
 ## Running
 
+`just run ...` only starts an already-built binary: build with `just <target>`
+first, and run `just image` before any container command.
+
 Build and run a host target (native by default):
 ```
 just run viewer

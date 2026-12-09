@@ -44,32 +44,32 @@ test target="all": _configure
     cmake --build build-net -j
     ctest --test-dir build-net --output-on-failure {{ if target == "all" { "" } else { "-R " + target } }}
 
-# Run a built target (viewer, superscope, server, client, launcher, launcher_container, client_container, container)
+# Run an already-built target (build with `just <target>`; containers need `just image`)
 run target *args:
     just run_{{target}} {{args}}
 
-run_superscope: superscope
+run_superscope:
     ./build/superscope/superscope
 
-run_viewer: viewer
+run_viewer:
     ./build/viewer/bin/viewer
 
-run_server *args: server
+run_server *args:
     ./build-net/superscope/server {{args}}
 
-run_client *args: client
+run_client *args:
     ./build-net/superscope/client {{args}}
 
-run_launcher *args: launcher
+run_launcher *args:
     ./build-net/superscope/launcher {{args}}
 
-run_launcher_container *args: launcher image
+run_launcher_container *args:
     ./build-net/superscope/launcher --container {{args}}
 
-run_container name id: image
+run_container name id:
     {{container_cli}} run -d --name {{name}} {{network_flag}} superscope server --id {{id}}
 
-run_client_container: image
+run_client_container:
     {{container_cli}} run -it --rm {{network_flag}} superscope client
 
 # Kill host processes and containers (e.g. `just kill all`, `just kill all client`)

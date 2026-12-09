@@ -10,3 +10,6 @@ ext/xev/
 viewer/
 .DS_Store
 *.ppm
+README.md
+justfile
+TODO.md
