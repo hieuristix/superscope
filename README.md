@@ -35,7 +35,8 @@ Build and run commands go through `just`.
 | `just image` | runtime container image with `server` and `client` baked in |
 
 `server`, `client`, and `launcher` use `-DSS_NET_ONLY=ON` and need no viewer
-dependencies. Host builds also refresh `build/compile_commands.json` for clangd.
+dependencies. clangd reads `build-net/` for `superscope/` sources and `build/`
+for viewer sources.
 
 ## Running
 

@@ -7,10 +7,6 @@ container_ps := if os() == "linux" { "podman ps -a -q --filter ancestor=supersco
 container_running := if os() == "linux" { "podman ps --filter ancestor=superscope --format '{{.Names}}'" } else { "container ls | awk 'NR > 1 && index($2, \"superscope\") {print $1}'" }
 container_tail := if os() == "linux" { "podman logs --tail 1" } else { "container logs -n 1" }
 
-# Refresh the full host compile database used by clangd
-_configure:
-    cmake -B build
-
 # Compile the native viewer
 viewer:
     cmake -B build
@@ -22,15 +18,15 @@ superscope:
     cmake --build build --target superscope test_capture_raycast -j
 
 # Compile host server / client / launcher (net-only)
-server: _configure
+server:
     cmake -B build-net -DSS_NET_ONLY=ON
     cmake --build build-net --target server -j
 
-client: _configure
+client:
     cmake -B build-net -DSS_NET_ONLY=ON
     cmake --build build-net --target client -j
 
-launcher: _configure
+launcher:
     cmake -B build-net -DSS_NET_ONLY=ON
     cmake --build build-net --target server launcher -j
 
@@ -39,7 +35,7 @@ image:
     {{container_cli}} build -t superscope .
 
 # Build net-only and run CTest (e.g. `just test` or `just test failure`)
-test target="all": _configure
+test target="all":
     cmake -B build-net -DSS_NET_ONLY=ON
     cmake --build build-net -j
     ctest --test-dir build-net --output-on-failure {{ if target == "all" { "" } else { "-R " + target } }}
