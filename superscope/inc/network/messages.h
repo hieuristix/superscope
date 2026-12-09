@@ -79,9 +79,6 @@ struct HbPayload {
 struct CapturePayload {
     // leader-assigned sequence number
     uint64_t seq_num;
-
-    // leader-assigned logical timestamp
-    uint64_t logical_ts;
 };
 
 // header preceding raw float pixels in a tile chunk

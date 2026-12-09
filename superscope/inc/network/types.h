@@ -10,9 +10,6 @@ using NodeId    = uint32_t;
 // monotonically increasing command sequence number from the leader
 using SeqNum    = uint64_t;
 
-// logical clock timestamp for synchronized capture
-using LogicalTs = uint64_t;
-
 // lifecycle state of a server node
 enum class NodeState { Booting, Discovering, Electing, Worker, Leader };
 
