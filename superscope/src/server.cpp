@@ -16,17 +16,13 @@ ServerNode::ServerNode(NodeId               id,
                        const CameraFOV&     fov,
                        const OrbitalCoords& orbit,
                        uint16_t             disc_port)
-    : m_id(id), m_tcp(tcp), m_hb(hb), m_fov(fov), m_orbit(orbit) {
-    NodeInfo self   = {.id = m_id, .tcp = m_tcp, .hb = m_hb};
-    m_members[m_id] = self;
+    : m_id(id), m_tcp(tcp), m_hb(hb), m_fov(fov), m_orbit(orbit), m_disc_port(disc_port) {
+    m_members[m_id] = NodeInfo{.id = m_id, .tcp = m_tcp, .hb = m_hb};
 
-    m_disc = std::make_unique<Discovery>(m_id, m_tcp, m_hb, disc_port);
     m_fd   = std::make_unique<FailureDetector>(m_id, m_hb, [this](NodeId dead) { on_fail(dead); });
     m_elec = std::make_unique<Election>(m_id, [this](NodeId leader) { on_elected(leader); });
-
-    uint16_t tp = port_for_node(m_tcp.ip, kTilePortBase, m_id);
-    m_worker    = std::make_unique<WorkerCtx>(m_id, m_fov, m_orbit, kMulticastGroup, kMulticastPort,
-                                              tp, [this](const Tile& t) {
+    m_worker = std::make_unique<WorkerCtx>(m_id, m_fov, m_orbit, kMulticastGroup, kMulticastPort,
+                                           0, [this](const Tile& t) {
                                                if (m_leader) m_leader->on_final_tile(t);
                                            });
 }
@@ -38,19 +34,34 @@ ServerNode::~ServerNode() {
 void ServerNode::start() {
     m_running = true;
     transition(NodeState::Discovering);
-    m_elec->start(m_tcp.port);
+
+    // bind every listener first so the os-assigned ports can be advertised
+    m_fd->start();
+    m_hb.port = m_fd->bound_port();
+
+    m_worker->start();
+    uint16_t tile_port = m_worker->tile_port();
+
+    m_elec->start(0);
+    m_tcp.port = m_elec->bound_port();
+
+    {
+        std::lock_guard<std::mutex> lk(m_members_mtx);
+        m_members[m_id] = NodeInfo{.id = m_id, .tcp = m_tcp, .hb = m_hb, .tile_port = tile_port};
+    }
+
+    m_disc = std::make_unique<Discovery>(m_id, m_tcp, m_hb, m_disc_port, tile_port);
     m_disc->start([this](const NodeInfo& i, const Endpoint& ep) { on_joined(i, ep); },
                   [this](const std::vector<NodeInfo>& m) { on_view(m); },
                   [](NodeId, const Endpoint&) {},
                   [this](const Endpoint& requester) {
                       if (m_state == NodeState::Leader) {
-                          uint16_t cp = port_for_node(m_tcp.ip, kClientPort, m_id);
-                          m_disc->reply_leader(requester, {m_tcp.ip, cp});
+                          uint16_t cp = m_client_port.load();
+                          if (cp != 0) m_disc->reply_leader(requester, {m_tcp.ip, cp});
                       }
                   });
-    m_fd->start();
-    m_worker->start();
     sync_protocols();
+    SS_SERVER_INFO(m_id, "joining swarm, broadcasting discovery join");
     m_disc->broadcast_join();
     m_boot_thr = std::thread(&ServerNode::bootstrap_loop, this);
 }
@@ -67,7 +78,15 @@ void ServerNode::stop() {
 
 bool ServerNode::add_member(const NodeInfo& info) {
     std::lock_guard<std::mutex> lk(m_members_mtx);
-    return m_members.emplace(info.id, info).second;
+    auto [it, inserted] = m_members.emplace(info.id, info);
+    if (inserted) return true;
+    // ports are per-process now, so a restarted node's join must refresh its endpoints
+    NodeInfo& cur = it->second;
+    bool changed = cur.tcp.ip != info.tcp.ip || cur.tcp.port != info.tcp.port ||
+                   cur.hb.ip != info.hb.ip || cur.hb.port != info.hb.port ||
+                   cur.tile_port != info.tile_port;
+    if (changed) cur = info;
+    return changed;
 }
 
 void ServerNode::remove_member(NodeId id) {
@@ -139,13 +158,17 @@ void ServerNode::bootstrap_loop() {
         if (st == NodeState::Discovering) {
             elect_ticks = 0;
             if (++disc_ticks < 3) {
+                SS_SERVER_INFO(m_id, "re-broadcasting discovery join ({}/3)", disc_ticks + 1);
                 m_disc->broadcast_join();
             } else {
+                SS_SERVER_INFO(m_id, "discovery finished ({} satellite(s) known), starting election",
+                               all_ids().size());
                 transition(NodeState::Electing);
                 m_elec->start_election();
             }
         } else if (st == NodeState::Electing) {
             if (++elect_ticks >= 4) {
+                SS_SERVER_WARN(m_id, "election stalled, resetting and restarting election");
                 elect_ticks = 0;
                 m_elec->reset();
                 m_elec->start_election();
@@ -154,6 +177,8 @@ void ServerNode::bootstrap_loop() {
             elect_ticks = 0;
             auto ids    = all_ids();
             if (!ids.empty() && ids.back() > m_id) {
+                SS_SERVER_INFO(m_id, "discovered higher sat-{}, triggering re-election",
+                               ids.back());
                 transition(NodeState::Electing);
                 m_elec->reset();
                 m_elec->start_election();
@@ -181,15 +206,15 @@ void ServerNode::become_leader() {
         return;
     }
     transition(NodeState::Leader);
-    uint16_t client_port = port_for_node(m_tcp.ip, kClientPort, m_id);
-    m_leader = std::make_unique<LeaderCtx>(m_id, client_port, kMulticastGroup, kMulticastPort);
+    m_leader      = std::make_unique<LeaderCtx>(m_id, 0, kMulticastGroup, kMulticastPort);
+    m_client_port = m_leader->client_port();
     m_leader->update_members(all_ids());
     m_leader->start();
 
     auto tree = build_tree_view();
     m_worker->update_topology(tree, m_id);
     m_disc->broadcast_view(tree);
-    SS_SERVER_INFO(m_id, "became LEADER ({}:{})", m_tcp.ip, client_port);
+    SS_SERVER_INFO(m_id, "became LEADER ({}:{})", m_tcp.ip, m_client_port.load());
 }
 
 void ServerNode::become_worker(NodeId leader_id) {
@@ -198,6 +223,7 @@ void ServerNode::become_worker(NodeId leader_id) {
         m_leader->stop();
         m_leader.reset();
     }
+    m_client_port = 0;
     transition(NodeState::Worker);
     m_worker->update_topology(all_members(), leader_id);
     if (was_worker) {
@@ -209,6 +235,8 @@ void ServerNode::become_worker(NodeId leader_id) {
 
 void ServerNode::on_joined(const NodeInfo& info, const Endpoint&) {
     if (add_member(info)) {
+        SS_SERVER_INFO(m_id, "discovered sat-{} ({}:{}, hb={}:{})", info.id, info.tcp.ip,
+                       info.tcp.port, info.hb.ip, info.hb.port);
         sync_protocols();
         auto view = (m_state == NodeState::Leader) ? build_tree_view() : all_members();
         m_disc->broadcast_view(view);
@@ -230,10 +258,13 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
         if (!added) m_worker->update_topology(members, m_leader_id.load());
     }
     if (added) {
+        SS_SERVER_INFO(m_id, "updated swarm view ({} satellite(s) known)", all_ids().size());
         sync_protocols();
         if (m_state == NodeState::Leader) m_disc->broadcast_view(build_tree_view());
     }
     if (m_state == NodeState::Discovering && all_ids().size() > 1) {
+        SS_SERVER_INFO(m_id, "discovered peers ({} satellite(s) known), starting election",
+                       all_ids().size());
         transition(NodeState::Electing);
         m_elec->start_election();
     }
@@ -243,7 +274,7 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
 void ServerNode::on_fail(NodeId dead) {
     if (!m_running) return;
 
-    SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
+    SS_SERVER_WARN(m_id, "received no heartbeat from sat-{}, marking failed", dead);
 
     NodeId lid = m_leader_id.load();
     bool leader_dead = (dead == lid || lid == 0);
@@ -252,6 +283,7 @@ void ServerNode::on_fail(NodeId dead) {
     sync_protocols();
 
     if (leader_dead && m_state == NodeState::Electing) {
+        SS_SERVER_INFO(m_id, "leader sat-{} unresponsive, starting re-election", lid);
         m_elec->start_election();
     } else if (m_state == NodeState::Leader) {
         m_disc->broadcast_view(build_tree_view());

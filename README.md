@@ -13,90 +13,133 @@ Enrique Job Calderon Olalde
 ## Overview
 
 ## Setup
-First, clone this repo with all its submodule:
+
+Clone the repo with its submodules:
 ```bash
 git clone --recursive https://github.com/hieuristic/superscope.git
-```
-If you already clone but not recursively, you can run:
-```bash
-git submodule update --init --recursive
+git submodule update --init --recursive   # if already cloned
 ```
 
-We use justfile script to simply the compilation. To compile any target, run
-```
-just compile <target>
-```
-where `<target>` can be replaced with `viewer`, `superscope`, `server`,
-`client`, or `launcher`.
+Build and run commands go through `just`.
 
-To run an already-built target (for example `viewer` or `client`), run:
-```
-just run <target>
-```
+## Building
+
+| Command | Result |
+| --- | --- |
+| `just viewer` | native viewer, `build/viewer/bin/viewer` |
+| `just superscope` | native capture demo, `build/superscope/superscope` |
+| `just server` | host server, `build-net/superscope/server` |
+| `just client` | host client, `build-net/superscope/client` |
+| `just launcher` | host launcher, `build-net/superscope/launcher` |
+| `just test [name]` | net-only build + CTest; `just test failure` runs one suite |
+| `just image` | runtime container image with `server` and `client` baked in |
+
+`server`, `client`, and `launcher` use `-DSS_NET_ONLY=ON` and need no viewer
+dependencies. clangd reads `build-net/` for `superscope/` sources and `build/`
+for viewer sources.
 
 ## Running
 
+`just run ...` only starts an already-built binary: build with `just <target>`
+first, and run `just image` before any container command.
+
+Build and run a host target (native by default):
+```
+just run viewer
+just run server
+just run client
+just run superscope
+just run launcher
+```
+
+Run containers explicitly:
+```
+just run container sat-1 1     # satellite container named sat-1 with id 1
+just run client_container      # client REPL in a container
+just run launcher_container    # launcher REPL that spawns satellite containers
+```
+The image is self-contained: it holds the `server` and `client` binaries plus
+the sky texture they load, so containers never mount the repository.
+
+`just kill all` stops host servers and removes satellite containers;
+`just kill all client` stops host clients. `just monitor [seconds]` prints the
+latest log line from every running satellite.
+
 ### macOS (Apple container)
+
 ```
 brew install container
 container system start
-just build container
-
-# running a satellite server
-just run container <name> <id>
-
-# or using the launcher
-just run launcher
->13  # this will now launch 13 satellite containers
 ```
 
 ### Fedora Linux (Podman)
-The justfile selects Podman automatically on Linux, so the same recipes work:
-```
-just build container
 
-just run container sat-1 1
-just run container sat-2 2
+The justfile picks Podman on Linux automatically. The recipes add the
+`--network podman` bridge that rootless Podman needs; without it containers
+cannot discover each other. `podman logs sat-1` shows the elected role, and
+the client REPL answers `leader`, `swarm`, `queue`, and `capture`.
 
-# or start several at once
-just run launcher
->2
+#### LAN between machines
 
-just run container_client
+Bridge-mode container addresses (`10.88.0.0/16` in Podman, `192.168.64.0/24`
+in Apple's `container`) are private to each host. To run a multi-satellite
+swarm across two machines (for example Fedora Linux and macOS) on the same
+LAN, use the native LAN launcher with each machine's LAN IP (`--ip`, or the
+`SS_BIND_IP` environment variable):
 
-# stop the swarm
-just kill all server
-```
-The recipes add the `:z` SELinux label and the `--network podman` bridge that
-Podman needs. Without the bridge, rootless Podman's default `pasta` network
-isolates the containers and they cannot discover each other.
-`podman logs sat-1` shows the elected role, and the client REPL can query
-`leader`, `swarm`, `queue`, and `capture`.
+```bash
+# Machine 1 (e.g. Fedora Linux)
+just run launcher --ip 192.168.1.10
+> up 5
 
-#### LAN communication between machines
-Bridge-mode container addresses (`10.88.0.0/16`) are private to each host. To
-make a satellite reachable from another machine, run it with host networking:
+# Machine 2 (e.g. macOS)
+just run launcher --ip 192.168.1.20
+> up 5
 ```
-podman run -d --name sat-lan --network host -v "$PWD:/src:z" superscope-dev \
-  /src/build-linux/superscope/server --id 1
-podman logs sat-lan   # running at <host LAN IP>:10000
+
+Node ids are random and per-node TCP/UDP ports are assigned by the OS
+(ephemeral; 32768–60999 on Linux, 49152–65535 on macOS), so machines need no
+id coordination. Only discovery (UDP 9000) and capture multicast (UDP 12000)
+use fixed ports; a firewall rule allowing 1025–65535 on the LAN interface
+covers everything.
+
+`just run launcher` runs native `server` processes from `build-net` and writes
+their logs to `/tmp/superscope-lan/`. From either machine you can monitor the
+swarm and query it:
+
+```bash
+just monitor # container and native satellites
+just run client --ip <this-machine-lan-ip>
+> leader
+> swarm
+> capture
 ```
-Host-network satellites bind port 10000 on the host itself, so this mode runs
-one satellite per machine; use the bridge mode above for many satellites on one
-machine. Discovery uses UDP broadcast/multicast on port 9000, so both machines
-must be on the same LAN. Fedora Workstation's default firewalld zone already
-allows ports 1025-65535; on a restrictive zone open the ports the protocol uses:
+
+Satellites can run side-by-side on one host IP with no coordination: every
+listener binds its own OS-assigned port, and discovery packets carry the
+ports. Passing `--ip <lan-ip>` (or setting `SS_BIND_IP=<lan-ip>`) binds
+advertised endpoints and IPv4 multicast to that interface. Native satellites
+are cleaned up on `down`, `quit`, `Ctrl-C`, or `just kill all server`.
+
+On Linux, a Podman satellite can also join on the host network:
+
+```bash
+podman run -d --name sat-1 --network host superscope server --id 1 --ip <host-lan-ip>
 ```
+Apple's `container` is NAT-only with no host-network mode, so macOS nodes in a
+cross-machine swarm run natively via `just run launcher`.
+
+Discovery and sequencing use UDP multicast (`239.0.0.1` on ports `9000` and
+`12000`), so both machines must be on the same LAN. Fedora's default `firewalld`
+zone allows `1025-65535`; on a restrictive zone open the fixed ports plus the
+ephemeral range (`32768-60999` on Linux, `49152-65535` on macOS):
+
+```bash
 sudo firewall-cmd --permanent \
-  --add-port=8000/tcp --add-port=9000/udp --add-port=10000/tcp \
-  --add-port=11000/udp --add-port=12000/udp --add-port=13000/tcp
+  --add-port=9000/udp --add-port=12000/udp \
+  --add-port=32768-60999/tcp --add-port=32768-60999/udp
 sudo firewall-cmd --reload
 ```
-Apple's `container` network is NAT-only: each container gets an address in
-`192.168.64.0/24` and there is no host-network mode, so macOS containers can
-only talk to other containers on the same Mac. For a Fedora↔macOS swarm on the
-same LAN, the macOS side has to run outside Apple containers — build `server`
-and `client` natively with `-DSS_NET_ONLY=ON`.
 
 ## Architecture
 
@@ -145,8 +188,7 @@ itself without sending a network message.
 
 The implementation expects stable, unique, ordered numeric IDs (the current
 `NodeId` type is 32-bit). For real UUIDs, define a consistent ordering before
-using LCR. To run the election protocol simulation test, build and run
-`test_election` from the generated build directory.
+using LCR. Run the election protocol simulation test with `just test election`.
 
 ## Heartbeats and failure detection
 

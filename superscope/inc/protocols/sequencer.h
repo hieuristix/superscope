@@ -61,9 +61,6 @@ private:
     // next sequence number to stamp onto a multicast command
     SeqNum m_seq{1};
 
-    // logical clock counter for synchronized captures
-    LogicalTs m_ts{0};
-
     // Stored packages
     std::map<SeqNum, std::vector<uint8_t>> m_history;
 

@@ -23,7 +23,8 @@ struct Discovery {
     using OnWhoIsLeader = std::function<void(const Endpoint&)>;
 
     // bind port 0 for clients (ephemeral unicast reply) or kDiscoveryPort for servers
-    Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port);
+    Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port,
+              uint16_t tile_port = 0);
 
     // stop background discovery thread if running
     ~Discovery();
@@ -60,6 +61,9 @@ private:
 
     // local heartbeat udp endpoint advertised in join packets
     Endpoint m_hb;
+
+    // local tile aggregation port advertised in join packets
+    uint16_t m_tile_port;
 
     // udp socket used for multicast, broadcast, and unicast discovery
     Socket m_sock;

@@ -31,6 +31,9 @@ struct Election {
     // bind tcp listener on tcp_port and start receive thread
     void start(uint16_t tcp_port);
 
+    // return the port the election listener actually bound (0 before start)
+    uint16_t bound_port() const;
+
     // stop receive loop and close listener socket
     void stop();
 

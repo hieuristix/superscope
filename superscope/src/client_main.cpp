@@ -12,7 +12,9 @@ int main(int argc, char* argv[]) {
     NodeId id = id_dist(rng);
 
     for (int i = 1; i < argc - 1; ++i) {
-        if (std::string(argv[i]) == "--id") id = (NodeId)std::stoul(argv[++i]);
+        std::string arg = argv[i];
+        if (arg == "--id")      id = (NodeId)std::stoul(argv[++i]);
+        else if (arg == "--ip") setenv("SS_BIND_IP", argv[++i], 1);
     }
 
     Client client(id);

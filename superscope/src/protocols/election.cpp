@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include "logger.h"
 #include "network/framing.h"
 #include "network/messages.h"
 
@@ -64,6 +65,10 @@ void Election::start(uint16_t tcp_port) {
     m_thr     = std::thread(&Election::recv_loop, this);
 }
 
+uint16_t Election::bound_port() const {
+    return m_srv.local_port();
+}
+
 void Election::stop() {
     m_running = false;
     m_srv.close();
@@ -77,27 +82,27 @@ void Election::recv_loop() {
         int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
         if (pfd < 0) break;
         std::vector<uint8_t> frm;
-        if (recv_framed(pfd, frm)) {
+
+        bool ok = recv_framed(pfd, frm);
+        ::close(pfd);
+
+        if (ok) {
             PacketHeader h{};
             if (decode_header(frm.data(), frm.size(), h) && h.type == MsgType::ElectionMsg) {
                 std::vector<uint8_t> payload(frm.begin() + sizeof(PacketHeader), frm.end());
                 on_message_lcr(payload);
             }
         }
-        ::close(pfd);
     }
 }
 
 void Election::send_msg(const Endpoint& dst, const std::vector<uint8_t>& payload) {
     auto pkt = build_packet(MsgType::ElectionMsg, m_local_id, payload.data(), payload.size());
 
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        try {
-            Socket c = Socket::tcp_client(dst.ip, dst.port);
-            if (send_framed(c.fd(), pkt)) return;
-        } catch (...) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
+    try {
+        Socket c = Socket::tcp_client(dst.ip, dst.port);
+        if (send_framed(c.fd(), pkt)) return;
+    } catch (...) {
     }
 }
 
@@ -123,8 +128,11 @@ void Election::start_election() {
     }
 
     if (elect_self) {
+        SS_SERVER_INFO(m_local_id, "no other satellites found, self-elected as LEADER");
         if (m_on_elected) m_on_elected(m_local_id);
     } else if (destination && m_send) {
+        SS_SERVER_INFO(m_local_id, "running election, sending Candidate({}) to {}:{}", m_local_id,
+                       destination->ip, destination->port);
         m_send(*destination, make_message(ElectionMessageType::Candidate, m_local_id));
     }
 }
@@ -166,6 +174,24 @@ void Election::on_message_lcr(const std::vector<uint8_t>& payload) {
         }
     }
 
+    if (destination) {
+        if (type == ElectionMessageType::Candidate) {
+            if (message_id == m_local_id) {
+                SS_SERVER_INFO(m_local_id, "won election, announcing Leader({}) to {}:{}",
+                               forward_id, destination->ip, destination->port);
+            } else if (message_id > m_local_id) {
+                SS_SERVER_INFO(m_local_id, "running election, forwarding Candidate({}) to {}:{}",
+                               forward_id, destination->ip, destination->port);
+            } else {
+                SS_SERVER_INFO(m_local_id,
+                               "running election, replacing Candidate({}) with {} -> {}:{}",
+                               message_id, forward_id, destination->ip, destination->port);
+            }
+        } else {
+            SS_SERVER_INFO(m_local_id, "accepted Leader({}), forwarding to {}:{}", forward_id,
+                           destination->ip, destination->port);
+        }
+    }
     if (elected && m_on_elected) m_on_elected(*elected);
     if (destination && m_send) m_send(*destination, make_message(forward_type, forward_id));
 }
@@ -181,7 +207,10 @@ void Election::on_membership_changed(const std::vector<NodeInfo>& members) {
             restart       = true;
         }
     }
-    if (restart) start_election();
+    if (restart) {
+        SS_SERVER_INFO(m_local_id, "membership changed mid-election, restarting election");
+        start_election();
+    }
 }
 
 bool Election::in_progress() const {

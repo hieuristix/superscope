@@ -19,7 +19,7 @@ jobs:
         run: cmake -B build -DSS_NET_ONLY=ON
 
       - name: Build server, client, and tests
-        run: cmake --build build --target server client test_election test_sequencer test_failure -j
+        run: cmake --build build --target server client test_election test_sequencer test_failure test_aggregation -j
 
       - name: Run tests
         run: ctest --test-dir build --output-on-failure

@@ -27,6 +27,9 @@ struct Socket {
     // return the underlying posix file descriptor
     int fd() const { return m_fd; }
 
+    // return the local port the socket is bound to (0 if unbound)
+    uint16_t local_port() const;
+
     // return true if the socket holds an open descriptor
     bool valid() const { return m_fd >= 0; }
 

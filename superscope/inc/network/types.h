@@ -10,9 +10,6 @@ using NodeId    = uint32_t;
 // monotonically increasing command sequence number from the leader
 using SeqNum    = uint64_t;
 
-// logical clock timestamp for synchronized capture
-using LogicalTs = uint64_t;
-
 // lifecycle state of a server node
 enum class NodeState { Booting, Discovering, Electing, Worker, Leader };
 
@@ -35,6 +32,9 @@ struct NodeInfo {
 
     // udp endpoint for heartbeat pulses
     Endpoint hb;
+
+    // tcp port this node's aggregator is listening on (os-assigned)
+    uint16_t tile_port{0};
 };
 
 // orbital position of a satellite
@@ -67,20 +67,8 @@ struct CameraFOV {
 // default udp port for discovery (This is shared)
 static constexpr uint16_t kDiscoveryPort   = 9000;
 
-// base tcp port for lcr ring election
-static constexpr uint16_t kRingTcpBase     = 10000;
-
-// base udp port for heartbeats
-static constexpr uint16_t kHbPortBase      = 11000;
-
 // udp port for ordered capture multicast
 static constexpr uint16_t kMulticastPort   = 12000;
-
-// base tcp port for receiving aggregated tiles
-static constexpr uint16_t kTilePortBase    = 13000;
-
-// default tcp port for client connections to the leader (This is shared)
-static constexpr uint16_t kClientPort      = 8000;
 
 // interval between heartbeat pulses in milliseconds
 static constexpr int kHbIntervalMs         = 500;
@@ -93,8 +81,5 @@ static constexpr const char* kMulticastGroup = "239.0.0.1";
 
 // subnet broadcast address for discovery fallback
 static constexpr const char* kBroadcastAddr  = "255.255.255.255";
-
-// compute per-node port on localhost, or shared base port on separate hosts
-uint16_t port_for_node(const std::string& ip, uint16_t base, NodeId id);
 
 } // namespace ss

@@ -26,6 +26,9 @@ struct FailureDetector {
     // start background liveness monitoring
     void start();
 
+    // return the port the heartbeat listener actually bound (0 before start)
+    uint16_t bound_port() const { return m_socket.local_port(); }
+
     // stop background liveness monitoring
     void stop();
 
