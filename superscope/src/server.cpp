@@ -61,6 +61,7 @@ void ServerNode::start() {
                       }
                   });
     sync_protocols();
+    SS_SERVER_INFO(m_id, "joining swarm, broadcasting discovery join");
     m_disc->broadcast_join();
     m_boot_thr = std::thread(&ServerNode::bootstrap_loop, this);
 }
@@ -157,13 +158,17 @@ void ServerNode::bootstrap_loop() {
         if (st == NodeState::Discovering) {
             elect_ticks = 0;
             if (++disc_ticks < 3) {
+                SS_SERVER_INFO(m_id, "re-broadcasting discovery join ({}/3)", disc_ticks + 1);
                 m_disc->broadcast_join();
             } else {
+                SS_SERVER_INFO(m_id, "discovery finished ({} satellite(s) known), starting election",
+                               all_ids().size());
                 transition(NodeState::Electing);
                 m_elec->start_election();
             }
         } else if (st == NodeState::Electing) {
             if (++elect_ticks >= 4) {
+                SS_SERVER_WARN(m_id, "election stalled, resetting and restarting election");
                 elect_ticks = 0;
                 m_elec->reset();
                 m_elec->start_election();
@@ -172,6 +177,8 @@ void ServerNode::bootstrap_loop() {
             elect_ticks = 0;
             auto ids    = all_ids();
             if (!ids.empty() && ids.back() > m_id) {
+                SS_SERVER_INFO(m_id, "discovered higher sat-{}, triggering re-election",
+                               ids.back());
                 transition(NodeState::Electing);
                 m_elec->reset();
                 m_elec->start_election();
@@ -228,6 +235,8 @@ void ServerNode::become_worker(NodeId leader_id) {
 
 void ServerNode::on_joined(const NodeInfo& info, const Endpoint&) {
     if (add_member(info)) {
+        SS_SERVER_INFO(m_id, "discovered sat-{} ({}:{}, hb={}:{})", info.id, info.tcp.ip,
+                       info.tcp.port, info.hb.ip, info.hb.port);
         sync_protocols();
         auto view = (m_state == NodeState::Leader) ? build_tree_view() : all_members();
         m_disc->broadcast_view(view);
@@ -249,10 +258,13 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
         if (!added) m_worker->update_topology(members, m_leader_id.load());
     }
     if (added) {
+        SS_SERVER_INFO(m_id, "updated swarm view ({} satellite(s) known)", all_ids().size());
         sync_protocols();
         if (m_state == NodeState::Leader) m_disc->broadcast_view(build_tree_view());
     }
     if (m_state == NodeState::Discovering && all_ids().size() > 1) {
+        SS_SERVER_INFO(m_id, "discovered peers ({} satellite(s) known), starting election",
+                       all_ids().size());
         transition(NodeState::Electing);
         m_elec->start_election();
     }
@@ -262,7 +274,7 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
 void ServerNode::on_fail(NodeId dead) {
     if (!m_running) return;
 
-    SS_SERVER_INFO(m_id, "heartbeat timeout: satellite {}", dead);
+    SS_SERVER_WARN(m_id, "received no heartbeat from sat-{}, marking failed", dead);
 
     NodeId lid = m_leader_id.load();
     bool leader_dead = (dead == lid || lid == 0);
@@ -271,6 +283,7 @@ void ServerNode::on_fail(NodeId dead) {
     sync_protocols();
 
     if (leader_dead && m_state == NodeState::Electing) {
+        SS_SERVER_INFO(m_id, "leader sat-{} unresponsive, starting re-election", lid);
         m_elec->start_election();
     } else if (m_state == NodeState::Leader) {
         m_disc->broadcast_view(build_tree_view());

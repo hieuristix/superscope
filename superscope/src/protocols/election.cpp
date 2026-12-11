@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include "logger.h"
 #include "network/framing.h"
 #include "network/messages.h"
 
@@ -127,8 +128,11 @@ void Election::start_election() {
     }
 
     if (elect_self) {
+        SS_SERVER_INFO(m_local_id, "no other satellites found, self-elected as LEADER");
         if (m_on_elected) m_on_elected(m_local_id);
     } else if (destination && m_send) {
+        SS_SERVER_INFO(m_local_id, "running election, sending Candidate({}) to {}:{}", m_local_id,
+                       destination->ip, destination->port);
         m_send(*destination, make_message(ElectionMessageType::Candidate, m_local_id));
     }
 }
@@ -170,6 +174,24 @@ void Election::on_message_lcr(const std::vector<uint8_t>& payload) {
         }
     }
 
+    if (destination) {
+        if (type == ElectionMessageType::Candidate) {
+            if (message_id == m_local_id) {
+                SS_SERVER_INFO(m_local_id, "won election, announcing Leader({}) to {}:{}",
+                               forward_id, destination->ip, destination->port);
+            } else if (message_id > m_local_id) {
+                SS_SERVER_INFO(m_local_id, "running election, forwarding Candidate({}) to {}:{}",
+                               forward_id, destination->ip, destination->port);
+            } else {
+                SS_SERVER_INFO(m_local_id,
+                               "running election, replacing Candidate({}) with {} -> {}:{}",
+                               message_id, forward_id, destination->ip, destination->port);
+            }
+        } else {
+            SS_SERVER_INFO(m_local_id, "accepted Leader({}), forwarding to {}:{}", forward_id,
+                           destination->ip, destination->port);
+        }
+    }
     if (elected && m_on_elected) m_on_elected(*elected);
     if (destination && m_send) m_send(*destination, make_message(forward_type, forward_id));
 }
@@ -185,7 +207,10 @@ void Election::on_membership_changed(const std::vector<NodeInfo>& members) {
             restart       = true;
         }
     }
-    if (restart) start_election();
+    if (restart) {
+        SS_SERVER_INFO(m_local_id, "membership changed mid-election, restarting election");
+        start_election();
+    }
 }
 
 bool Election::in_progress() const {

@@ -3,8 +3,8 @@ container_cli := if os() == "linux" { "podman" } else { "container" }
 # Rootless Podman isolates the default network, so containers need the bridge
 network_flag := if os() == "linux" { "--network podman" } else { "" }
 container_rm := if os() == "linux" { "podman rm -f" } else { "container delete --force" }
-container_ps := if os() == "linux" { "podman ps -a -q --filter ancestor=superscope" } else { "container ls -a | awk 'NR > 1 && index($2, \"superscope\") {print $1}'" }
-container_running := if os() == "linux" { "podman ps --filter ancestor=superscope --format '{{.Names}}'" } else { "container ls | awk 'NR > 1 && index($2, \"superscope\") {print $1}'" }
+container_ps := if os() == "linux" { "podman ps -a -q --filter ancestor=superscope 2>/dev/null" } else { "container ls -a 2>/dev/null | awk 'NR > 1 && index($2, \"superscope\") {print $1}'" }
+container_running := if os() == "linux" { "podman ps --filter ancestor=superscope --format '{{.Names}}' 2>/dev/null" } else { "container ls 2>/dev/null | awk 'NR > 1 && index($2, \"superscope\") {print $1}'" }
 container_tail := if os() == "linux" { "podman logs --tail 1" } else { "container logs -n 1" }
 
 # Compile the native viewer
@@ -72,7 +72,7 @@ run_client_container:
 kill_all_server:
     -pkill -f "build.*/superscope/server"
     -rm -f /tmp/superscope-lan/sat-*.pid /tmp/superscope-lan/sat-*.log
-    -ids=$({{container_ps}}); [ -n "$ids" ] && {{container_rm}} $ids
+    -ids=$( ({{container_ps}}) 2>/dev/null || true ); [ -n "$ids" ] && {{container_rm}} $ids
 
 kill_all_client:
     -pkill -f "build.*/superscope/client"
@@ -89,12 +89,16 @@ monitor interval="1":
     printf "\033[?25l"
     while true; do
         rows=()
-        c_ids=$({{container_running}} 2>/dev/null | sort -V || true)
+        c_ids=$( ({{container_running}}) 2>/dev/null | sort -V || true )
         while IFS= read -r id; do
             [ -z "$id" ] && continue
             line=$({{container_tail}} "$id" 2>/dev/null | tr -d '\r' | tail -n 1)
             [ -z "$line" ] && line="(no logs yet)"
-            rows+=("$(printf "%-10s | %s" "$id" "$line")")
+            if [[ "$line" == *"$id"* ]]; then
+                rows+=("$line")
+            else
+                rows+=("$id $line")
+            fi
         done <<< "$c_ids"
 
         shopt -s nullglob
@@ -110,7 +114,11 @@ monitor interval="1":
                     lf="/tmp/superscope-lan/${name}.log"
                     line=$(tail -n 1 "$lf" 2>/dev/null | tr -d '\r')
                     [ -z "$line" ] && line="(no logs yet)"
-                    rows+=("$(printf "%-10s | %s" "$name" "$line")")
+                    if [[ "$line" == *"$name"* ]]; then
+                        rows+=("$line")
+                    else
+                        rows+=("$name $line")
+                    fi
                 fi
             done <<< "$sorted_pids"
         fi
