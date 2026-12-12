@@ -136,6 +136,9 @@ struct ServerNode {
 
     // background thread for bootstrap and recovery ticks
     std::thread m_boot_thr;
+
+    // coalesces membership/failover election triggers onto bootstrap_loop's 500ms tick
+    std::atomic<bool> m_need_election{false};
 };
 
 }  // namespace ss

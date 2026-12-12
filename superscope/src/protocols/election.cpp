@@ -200,18 +200,16 @@ void Election::on_message_lcr(const std::vector<uint8_t>& payload) {
     if (destination && m_send) m_send(*destination, make_message(forward_type, forward_id));
 }
 
+bool Election::update_members(const std::vector<NodeInfo>& members) {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    auto                        before = m_ring.all_ids();
+    m_ring.set_members(members);
+    return m_ring.all_ids() != before && m_in_progress;
+}
+
 void Election::on_membership_changed(const std::vector<NodeInfo>& members) {
-    bool restart = false;
-    {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        auto                        before = m_ring.all_ids();
-        m_ring.set_members(members);
-        if (m_ring.all_ids() != before && m_in_progress) {
-            m_in_progress = false;
-            restart       = true;
-        }
-    }
-    if (restart) {
+    if (update_members(members)) {
+        reset();
         SS_SERVER_INFO(m_local_id, "membership changed mid-election, restarting election");
         start_election();
     }

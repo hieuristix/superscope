@@ -46,6 +46,9 @@ struct Election {
     // handle an incoming lcr election message
     void on_message_lcr(const std::vector<uint8_t>& payload);
 
+    // update ring without restarting; returns true if the ring changed mid-election
+    bool update_members(const std::vector<NodeInfo>& members);
+
     // update the protocol with the latest active swarm membership
     void on_membership_changed(const std::vector<NodeInfo>& members);
 

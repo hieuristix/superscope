@@ -138,7 +138,9 @@ void ServerNode::sync_protocols() {
         if (m_state != NodeState::Leader && !m_tree_order.empty() && m_tree_order.front().id == lid)
             tree = m_tree_order;
     }
-    if (m_elec) m_elec->on_membership_changed(members);
+    if (m_elec && m_elec->update_members(members) && m_state == NodeState::Electing) {
+        m_need_election = true;
+    }
     if (m_fd) m_fd->update_peers(members);
     if (m_leader) m_leader->update_members(ids);
     if (m_worker) {
@@ -175,7 +177,13 @@ void ServerNode::bootstrap_loop() {
             }
         } else if (st == NodeState::Electing) {
             idle_ticks = 0;
-            if (++elect_ticks >= 4) {
+            if (m_need_election.exchange(false)) {
+                SS_SERVER_INFO(m_id, "running coalesced election ({} satellite(s) known)",
+                               all_ids().size());
+                elect_ticks = 0;
+                m_elec->reset();
+                m_elec->start_election();
+            } else if (++elect_ticks >= 4) {
                 SS_SERVER_WARN(m_id, "election stalled, resetting and restarting election");
                 elect_ticks = 0;
                 m_elec->reset();
@@ -285,12 +293,6 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
         sync_protocols();
         if (m_state == NodeState::Leader) m_disc->broadcast_view(build_tree_view());
     }
-    if (m_state == NodeState::Discovering && all_ids().size() > 1) {
-        SS_SERVER_INFO(m_id, "discovered peers ({} satellite(s) known), starting election",
-                       all_ids().size());
-        transition(NodeState::Electing);
-        m_elec->start_election();
-    }
 }
 
 void ServerNode::on_fail(const std::vector<NodeId>& dead) {
@@ -305,19 +307,22 @@ void ServerNode::on_fail(const std::vector<NodeId>& dead) {
     bool leader_dead = (m_state.load() != NodeState::Discovering) && hit_leader;
 
     remove_member(dead);
-    if (leader_dead) transition(NodeState::Electing);
+    if (leader_dead) {
+        transition(NodeState::Electing);
+        m_need_election = true;
+    }
     sync_protocols();
 
-    if (leader_dead && m_state == NodeState::Electing) {
-        SS_SERVER_INFO(m_id, "leader sat-{} unresponsive, starting re-election", lid);
-        m_elec->start_election();
+    if (leader_dead) {
+        SS_SERVER_INFO(m_id, "leader sat-{} unresponsive, scheduling re-election", lid);
     } else if (m_state == NodeState::Leader) {
         m_disc->broadcast_view(build_tree_view());
     }
 }
 
 void ServerNode::on_elected(NodeId leader) {
-    m_leader_id = leader;
+    m_need_election = false;
+    m_leader_id     = leader;
     if (leader == m_id)
         become_leader();
     else
