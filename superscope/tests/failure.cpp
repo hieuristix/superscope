@@ -285,12 +285,14 @@ int test_heartbeat_detector() {
     node2.id = 2;
     node2.hb = {"127.0.0.1", 19102};
 
-    FailureDetector detector1(node1.id, node1.hb, [&](NodeId dead) {
-        failed_id = dead;
-        ++failures;
+    FailureDetector detector1(node1.id, node1.hb, [&](const std::vector<NodeId>& dead) {
+        for (NodeId id : dead) {
+            failed_id = id;
+            ++failures;
+        }
     });
 
-    FailureDetector detector2(node2.id, node2.hb, [](NodeId) {});
+    FailureDetector detector2(node2.id, node2.hb, [](const std::vector<NodeId>&) {});
 
     detector1.update_peers({node1, node2});
     detector2.update_peers({node1, node2});

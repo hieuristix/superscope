@@ -1,6 +1,7 @@
 #include "server.h"
 #include "logger.h"
 #include "network/socket.h"
+#include <csignal>
 #include <limits>
 #include <random>
 #include <thread>
@@ -8,6 +9,7 @@
 int main(int argc, char* argv[]) {
     using namespace ss;
     ss_init_logger();
+    std::signal(SIGPIPE, SIG_IGN);
 
     std::mt19937 rng{std::random_device{}()};
     std::uniform_int_distribution<uint32_t> id_dist(1, std::numeric_limits<uint32_t>::max());

@@ -149,13 +149,9 @@ void FailureDetector::check_failures() {
         }
     }
 
-    // Invoke callbacks outside the mutex.
-    for (NodeId id : failed_nodes) {
-        if (!m_running) break;
-
-        if (m_on_fail) {
-            m_on_fail(id);
-        }
+    // Invoke callback once with the batch outside the mutex.
+    if (!failed_nodes.empty() && m_running && m_on_fail) {
+        m_on_fail(failed_nodes);
     }
 }
 

@@ -56,8 +56,8 @@ struct ServerNode {
     // merge an incoming swarm view and notify protocols of membership changes
     void on_view(const std::vector<NodeInfo>& members);
 
-    // remove a failed node from topology and trigger re-election
-    void on_fail(NodeId dead);
+    // remove failed nodes from topology and trigger re-election
+    void on_fail(const std::vector<NodeId>& dead);
 
     // switch into leader or worker role once an election finishes
     void on_elected(NodeId leader);
@@ -65,8 +65,8 @@ struct ServerNode {
     // insert or refresh a member in m_members; return true if new or changed
     bool add_member(const NodeInfo& info);
 
-    // remove a member from m_members by id
-    void remove_member(NodeId id);
+    // remove all members from m_members by id
+    bool remove_member(const std::vector<NodeId>& id);
 
     // return sorted snapshot of all known members
     std::vector<NodeInfo> all_members() const;

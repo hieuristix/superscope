@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -70,7 +71,8 @@ Socket Socket::tcp_client(const std::string& ip, uint16_t port) {
     a.sin_port   = htons(port);
     inet_pton(AF_INET, ip.c_str(), &a.sin_addr);
     if (connect(fd, (sockaddr*)&a, sizeof(a)) < 0)
-        throw std::runtime_error("connect failed to " + ip);
+        throw std::runtime_error("connect failed to " + ip + ":" + std::to_string(port) + ": " +
+                                 std::strerror(errno));
     return s;
 }
 

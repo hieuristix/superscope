@@ -68,16 +68,19 @@ run_container name id:
 run_client_container:
     {{container_cli}} run -it --rm {{network_flag}} superscope client
 
-# Kill host processes and containers (e.g. `just kill all`, `just kill all client`)
+# Kill host processes and containers (e.g. `just kill all`, `just kill all client`, `just kill all launcher`)
+kill_all_launcher:
+    -pkill -9 -f "[b]uild.*/superscope/launcher"
+
 kill_all_server:
-    -pkill -f "build.*/superscope/server"
+    -pkill -9 -f "[b]uild.*/superscope/server"
     -rm -f /tmp/superscope-lan/sat-*.pid /tmp/superscope-lan/sat-*.log
     -ids=$( ({{container_ps}}) 2>/dev/null || true ); [ -n "$ids" ] && {{container_rm}} $ids
 
 kill_all_client:
-    -pkill -f "build.*/superscope/client"
+    -pkill -9 -f "[b]uild.*/superscope/client"
 
-kill_all_all: kill_all_server kill_all_client
+kill_all_all: kill_all_launcher kill_all_server kill_all_client
 
 kill action target="all":
     just kill_{{action}}_{{target}}
@@ -114,6 +117,10 @@ monitor interval="1":
                     lf="/tmp/superscope-lan/${name}.log"
                     line=$(tail -n 1 "$lf" 2>/dev/null | tr -d '\r')
                     [ -z "$line" ] && line="(no logs yet)"
+                    stat=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+                    if [[ "$stat" == Z* ]]; then
+                        line="[CRASHED/ZOMBIE] $line"
+                    fi
                     if [[ "$line" == *"$name"* ]]; then
                         rows+=("$line")
                     else

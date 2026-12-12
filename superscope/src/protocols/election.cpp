@@ -101,8 +101,12 @@ void Election::send_msg(const Endpoint& dst, const std::vector<uint8_t>& payload
 
     try {
         Socket c = Socket::tcp_client(dst.ip, dst.port);
-        if (send_framed(c.fd(), pkt)) return;
-    } catch (...) {
+        if (!send_framed(c.fd(), pkt)) {
+            SS_SERVER_WARN(m_local_id, "election send_framed to {}:{} failed", dst.ip, dst.port);
+        }
+    } catch (const std::exception& e) {
+        SS_SERVER_WARN(m_local_id, "election send to {}:{} failed ({})", dst.ip, dst.port,
+                       e.what());
     }
 }
 

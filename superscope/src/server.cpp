@@ -19,10 +19,11 @@ ServerNode::ServerNode(NodeId               id,
     : m_id(id), m_tcp(tcp), m_hb(hb), m_fov(fov), m_orbit(orbit), m_disc_port(disc_port) {
     m_members[m_id] = NodeInfo{.id = m_id, .tcp = m_tcp, .hb = m_hb};
 
-    m_fd   = std::make_unique<FailureDetector>(m_id, m_hb, [this](NodeId dead) { on_fail(dead); });
-    m_elec = std::make_unique<Election>(m_id, [this](NodeId leader) { on_elected(leader); });
-    m_worker = std::make_unique<WorkerCtx>(m_id, m_fov, m_orbit, kMulticastGroup, kMulticastPort,
-                                           0, [this](const Tile& t) {
+    m_fd = std::make_unique<FailureDetector>(
+        m_id, m_hb, [this](const std::vector<NodeId>& dead) { on_fail(dead); });
+    m_elec   = std::make_unique<Election>(m_id, [this](NodeId leader) { on_elected(leader); });
+    m_worker = std::make_unique<WorkerCtx>(m_id, m_fov, m_orbit, kMulticastGroup, kMulticastPort, 0,
+                                           [this](const Tile& t) {
                                                if (m_leader) m_leader->on_final_tile(t);
                                            });
 }
@@ -81,17 +82,20 @@ bool ServerNode::add_member(const NodeInfo& info) {
     auto [it, inserted] = m_members.emplace(info.id, info);
     if (inserted) return true;
     // ports are per-process now, so a restarted node's join must refresh its endpoints
-    NodeInfo& cur = it->second;
-    bool changed = cur.tcp.ip != info.tcp.ip || cur.tcp.port != info.tcp.port ||
+    NodeInfo& cur     = it->second;
+    bool      changed = cur.tcp.ip != info.tcp.ip || cur.tcp.port != info.tcp.port ||
                    cur.hb.ip != info.hb.ip || cur.hb.port != info.hb.port ||
                    cur.tile_port != info.tile_port;
     if (changed) cur = info;
     return changed;
 }
 
-void ServerNode::remove_member(NodeId id) {
+bool ServerNode::remove_member(const std::vector<NodeId>& ids) {
     std::lock_guard<std::mutex> lk(m_members_mtx);
-    m_members.erase(id);
+    bool removed = false;
+    for (NodeId id: ids)
+        removed |= (m_members.erase(id) > 0);
+    return removed;
 }
 
 std::vector<NodeInfo> ServerNode::all_members() const {
@@ -151,22 +155,26 @@ void ServerNode::bootstrap_loop() {
     int disc_ticks   = 0;
     int elect_ticks  = 0;
     int leader_ticks = 0;
+    int idle_ticks   = 0;
     while (m_running) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         if (!m_running) break;
         NodeState st = m_state.load();
         if (st == NodeState::Discovering) {
             elect_ticks = 0;
+            idle_ticks  = 0;
             if (++disc_ticks < 3) {
                 SS_SERVER_INFO(m_id, "re-broadcasting discovery join ({}/3)", disc_ticks + 1);
                 m_disc->broadcast_join();
             } else {
-                SS_SERVER_INFO(m_id, "discovery finished ({} satellite(s) known), starting election",
+                SS_SERVER_INFO(m_id,
+                               "discovery finished ({} satellite(s) known), starting election",
                                all_ids().size());
                 transition(NodeState::Electing);
                 m_elec->start_election();
             }
         } else if (st == NodeState::Electing) {
+            idle_ticks = 0;
             if (++elect_ticks >= 4) {
                 SS_SERVER_WARN(m_id, "election stalled, resetting and restarting election");
                 elect_ticks = 0;
@@ -182,12 +190,27 @@ void ServerNode::bootstrap_loop() {
                 transition(NodeState::Electing);
                 m_elec->reset();
                 m_elec->start_election();
-            } else if (++leader_ticks >= 4) {
-                leader_ticks = 0;
-                m_disc->broadcast_view(build_tree_view());
+            } else {
+                if (++leader_ticks >= 4) {
+                    leader_ticks = 0;
+                    m_disc->broadcast_view(build_tree_view());
+                }
+                if (++idle_ticks >= 10) {
+                    idle_ticks = 0;
+                    SS_SERVER_INFO(m_id, "LEADER healthy & idle (peers={}, {}:{})", ids.size(),
+                                   m_tcp.ip, m_client_port.load());
+                }
+            }
+        } else if (st == NodeState::Worker) {
+            elect_ticks = 0;
+            if (++idle_ticks >= 10) {
+                idle_ticks = 0;
+                SS_SERVER_INFO(m_id, "WORKER healthy & idle (leader={}, peers={})",
+                               m_leader_id.load(), all_ids().size());
             }
         } else {
             elect_ticks = 0;
+            idle_ticks  = 0;
         }
     }
 }
@@ -270,14 +293,17 @@ void ServerNode::on_view(const std::vector<NodeInfo>& members) {
     }
 }
 
+void ServerNode::on_fail(const std::vector<NodeId>& dead) {
+    if (!m_running || dead.empty()) return;
 
-void ServerNode::on_fail(NodeId dead) {
-    if (!m_running) return;
+    NodeId lid        = m_leader_id.load();
+    bool   hit_leader = (lid == 0);
+    for (NodeId id : dead) {
+        SS_SERVER_WARN(m_id, "no heartbeat from sat-{}, marking failed", id);
+        if (id == lid) hit_leader = true;
+    }
+    bool leader_dead = (m_state.load() != NodeState::Discovering) && hit_leader;
 
-    SS_SERVER_WARN(m_id, "received no heartbeat from sat-{}, marking failed", dead);
-
-    NodeId lid = m_leader_id.load();
-    bool leader_dead = (dead == lid || lid == 0);
     remove_member(dead);
     if (leader_dead) transition(NodeState::Electing);
     sync_protocols();
