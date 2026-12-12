@@ -81,6 +81,7 @@ void Election::recv_loop() {
         socklen_t   pl  = sizeof(pa);
         int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
         if (pfd < 0) break;
+        Socket::set_timeouts(pfd, 1000, 1000);
         std::vector<uint8_t> frm;
 
         bool ok = recv_framed(pfd, frm);
