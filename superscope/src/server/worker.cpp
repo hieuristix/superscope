@@ -6,13 +6,14 @@ namespace ss {
 
 namespace {
 
-// load the sky map once per process on first capture
+// load the sky map once per process on first capture (prefer linear HDR EXR)
 const Image& shared_skybox() {
     static Image skybox = []() {
         Image img;
-        const std::filesystem::path path =
-            std::filesystem::path{SS_ROOT_DIR} / "assets" / "sky_tonemap_texture.jpg";
-        load_image(path, img);
+        const std::filesystem::path assets = std::filesystem::path{SS_ROOT_DIR} / "assets";
+        const std::filesystem::path exr    = assets / "starmap_2020_8k.exr";
+        const std::filesystem::path jpg    = assets / "sky_tonemap_texture.jpg";
+        load_image(std::filesystem::exists(exr) ? exr : jpg, img);
         return img;
     }();
     return skybox;
@@ -28,7 +29,7 @@ WorkerCtx::WorkerCtx(NodeId id, const CameraFOV& fov, const OrbitalCoords& orbit
       m_mcast_group(mg),
       m_mcast_port(mp),
       m_tile_recv_port(trp),
-      m_sensor{.width = fov.w, .height = fov.h},
+      m_sensor{.width = fov.w, .height = fov.h, .fov_y_deg = static_cast<float>(fov.v_deg)},
       m_hbq(id, [this](SeqNum s, const std::vector<uint8_t>& p) { on_capture(s, p); }),
       m_agg(id, std::move(on_result)) {
     init_sensor(m_sensor);

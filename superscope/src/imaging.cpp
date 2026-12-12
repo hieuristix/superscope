@@ -17,100 +17,194 @@
 #include <numbers>
 #include <random>
 
-// this is for mapping grid to uniform point
-// on hemisphere, basically simulating fish-eye lens
-glm::vec2 shirley_chiu_mapping(const glm::vec2& uv) {
-  float a = 2.0f * uv.x - 1.0f;
-  float b = 2.0f * uv.y - 1.0f;
-  if (a == 0.0f && b == 0.0f) return {0.0f, 0.0f};
-
-  float r, phi;
-  if (a * a > b * b) {
-    r = a;
-    phi = (std::numbers::pi_v<float> / 4.0f) * (b / a);
-  } else {
-    r = b;
-    phi = (std::numbers::pi_v<float> / 2.0f) -
-          (std::numbers::pi_v<float> / 4.0f) * (a / b);
-  }
-  return {r * std::cos(phi), r * std::sin(phi)};
+// NASA SVS Deep Star Maps 2020 (plate carree / equirectangular):
+//   u in [0, 1): longitude (360 deg), centered at RA 0h (u=0.5), RA increasing left
+//                (matches looking outward from inside the celestial sphere, un-mirrored)
+//   v in [0, 1]: colatitude (180 deg), v=0 North Celestial Pole (+90), v=1 South (-90)
+glm::vec2 direction_to_equirectangular(const glm::vec3& dir) {
+  constexpr float kPi = std::numbers::pi_v<float>;
+  constexpr float kTwoPi = 2.0f * kPi;
+  float lon = std::atan2(dir.x, dir.z);  // [-pi, pi]
+  float u = lon / kTwoPi + 0.5f;         // [0, 1]
+  float v = std::acos(std::clamp(dir.y, -1.0f, 1.0f)) / kPi;  // [0, 1]
+  return {u, v};
 }
 
-// This fill
+void equirectangular_basis(const glm::vec2& position,
+                           glm::vec3& right,
+                           glm::vec3& up,
+                           glm::vec3& forward) {
+  constexpr float kPi = std::numbers::pi_v<float>;
+  float lon = (position.x - 0.5f) * 2.0f * kPi;
+  float lat = (0.5f - std::clamp(position.y, 0.0f, 1.0f)) * kPi;
+
+  float cl = std::cos(lon);
+  float sl = std::sin(lon);
+  float cd = std::cos(lat);
+  float sd = std::sin(lat);
+
+  // Pole-safe orthonormal tangent basis looking outward at (lon, lat)
+  forward = glm::vec3{cd * sl, sd, cd * cl};
+  right = glm::vec3{cl, 0.0f, -sl};
+  up = glm::vec3{-sd * sl, cd, -sd * cl};
+}
+
+// Precompute rectilinear (pinhole / gnomonic) tangent-plane coordinates per pixel.
+// Straight great circles (e.g. the Milky Way) stay straight with zero lens distortion.
 void init_sensor(Sensor& sensor) {
-  sensor.samples.resize(sensor.width * sensor.height);
+  constexpr float kPi = std::numbers::pi_v<float>;
+  float aspect = static_cast<float>(sensor.width) /
+                 static_cast<float>(std::max(1u, sensor.height));
+  float tan_half_y = std::tan(0.5f * sensor.fov_y_deg * (kPi / 180.0f));
+  float tan_half_x = tan_half_y * aspect;
+
+  sensor.samples.resize(static_cast<size_t>(sensor.width) * sensor.height);
   for (uint32_t i = 0; i < sensor.height; ++i) {
+    float ndc_y = 1.0f - 2.0f * ((i + 0.5f) / static_cast<float>(sensor.height));
+    float ty = ndc_y * tan_half_y;
     for (uint32_t j = 0; j < sensor.width; ++j) {
-      glm::vec2 uv{(j + 0.5f) / sensor.width, (i + 0.5f) / sensor.height};
-      glm::vec2 disk = shirley_chiu_mapping(uv);
-      float r2 = glm::dot(disk, disk);
-      float cos_theta = std::sqrt(std::max(0.0f, 1.0f - r2));
-      sensor.samples[i * sensor.width + j] = {disk, cos_theta};
+      float ndc_x = 2.0f * ((j + 0.5f) / static_cast<float>(sensor.width)) - 1.0f;
+      float tx = ndc_x * tan_half_x;
+      sensor.samples[static_cast<size_t>(i) * sensor.width + j] = {{tx, ty}, 1.0f};
     }
   }
 }
 
 glm::vec3 sample_image(const Image& image, const glm::vec2& uv) {
-  glm::vec2 wrapped = glm::fract(uv);
-  uint32_t sx =
-      std::min(static_cast<uint32_t>(wrapped.x * image.width), image.width - 1);
-  uint32_t sy = std::min(static_cast<uint32_t>(wrapped.y * image.height),
-                         image.height - 1);
-  size_t idx = (sy * image.width + sx) * 3;
-  return {image.buffer[idx], image.buffer[idx + 1], image.buffer[idx + 2]};
+  if (image.width == 0 || image.height == 0 || image.buffer.empty()) return {0.0f, 0.0f, 0.0f};
+
+  // Wrap longitude u in [0, 1); clamp latitude v in [0, 1] so poles never wrap
+  float u = uv.x - std::floor(uv.x);
+  float v = std::clamp(uv.y, 0.0f, 1.0f);
+
+  float fx = u * static_cast<float>(image.width) - 0.5f;
+  float fy = v * static_cast<float>(image.height) - 0.5f;
+
+  int w = static_cast<int>(image.width);
+  int h = static_cast<int>(image.height);
+
+  int x0 = static_cast<int>(std::floor(fx));
+  int y0 = static_cast<int>(std::floor(fy));
+  float tx = fx - static_cast<float>(x0);
+  float ty = fy - static_cast<float>(y0);
+
+  x0 = ((x0 % w) + w) % w;
+  int x1 = (x0 + 1) % w;
+  int cy0 = std::clamp(y0, 0, h - 1);
+  int cy1 = std::clamp(y0 + 1, 0, h - 1);
+
+  auto fetch = [&](int x, int y) -> glm::vec3 {
+    size_t idx = (static_cast<size_t>(y) * image.width + static_cast<size_t>(x)) * 3;
+    return {image.buffer[idx], image.buffer[idx + 1], image.buffer[idx + 2]};
+  };
+
+  glm::vec3 c00 = fetch(x0, cy0);
+  glm::vec3 c10 = fetch(x1, cy0);
+  glm::vec3 c01 = fetch(x0, cy1);
+  glm::vec3 c11 = fetch(x1, cy1);
+
+  glm::vec3 top = c00 * (1.0f - tx) + c10 * tx;
+  glm::vec3 bot = c01 * (1.0f - tx) + c11 * tx;
+  return top * (1.0f - ty) + bot * ty;
 }
 
 void direct_pixel_expose(glm::vec3& outColor,
                          const glm::vec2& position,
                          const Sample& sample,
                          const Image& skybox,
-                         const float exposureTime) {
+                         const float exposureTime,
+                         const uint32_t num_rays) {
   static thread_local std::mt19937 rng{std::random_device{}()};
 
-  // 1. parallel transport the sensor hemisphere location to position
-  // A hemisphere covers [-0.25, 0.25] in longitude and [-0.5, 0.5] in latitude
-  glm::vec2 sample_uv =
-      position + sample.position * glm::vec2{0.25f, 0.5f};
+  glm::vec3 right, up, forward;
+  equirectangular_basis(position, right, up, forward);
 
-  // 2. sample image buffer
-  glm::vec3 radiance = sample_image(skybox, sample_uv);
+  glm::vec3 dir = glm::normalize(forward + sample.position.x * right + sample.position.y * up);
+  glm::vec3 radiance = sample_image(skybox, direction_to_equirectangular(dir));
 
-  // 3. add noise depend on sensor sensitivity
+  float scale = 1.0f / std::sqrt(static_cast<float>(std::max(1u, num_rays)));
   glm::vec3 signal = radiance * sample.sensitivity * exposureTime;
-  std::normal_distribution<float> noise(
-      0.0f, (1.0f - sample.sensitivity) * 0.005f);
-  outColor = glm::max(
-      signal + glm::vec3{noise(rng), noise(rng), noise(rng)}, 0.0f);
+  std::normal_distribution<float> noise(0.0f, 0.0005f * exposureTime * scale);
+  outColor = glm::max(signal + glm::vec3{noise(rng), noise(rng), noise(rng)}, 0.0f);
 }
 
 void raycast_pixel_expose(glm::vec3& outColor,
                           const glm::vec2& position,
                           const Sample& sample,
                           const Image& skybox,
-                          float exposureTime) {
+                          float exposureTime,
+                          uint32_t num_rays,
+                          const glm::vec2& pixel_span) {
   static thread_local std::mt19937 rng{std::random_device{}()};
-  std::uniform_real_distribution<float> dist(-0.002f, 0.002f);
-  std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+  std::uniform_real_distribution<float> jitter(-0.5f, 0.5f);
+  std::normal_distribution<float> read_noise(0.0f, 0.0004f);
 
-  // Project pixel's hemisphere point onto the flat aperture disk (height = sqrt(1 - r^2))
-  float aperture_height =
-      std::sqrt(std::max(0.0f, 1.0f - glm::dot(sample.position, sample.position)));
+  glm::vec3 right, up, forward;
+  equirectangular_basis(position, right, up, forward);
 
-  uint32_t num_rays = std::max(1u, static_cast<uint32_t>(exposureTime * 16.0f));
-  glm::vec3 accum{0.0f};
-
-  for (uint32_t r = 0; r < num_rays; ++r) {
-    // Ray only enters if it passes through the foreshortened aperture opening
-    if (unit(rng) > aperture_height) continue;
-
-    glm::vec2 disk = sample.position + glm::vec2{dist(rng), dist(rng)};
-    if (glm::dot(disk, disk) > 1.0f) continue;
-
-    glm::vec2 sample_uv = position + disk * glm::vec2{0.25f, 0.5f};
-    accum += sample_image(skybox, sample_uv);
+  if (num_rays == 0) {
+    num_rays = std::max(1u, static_cast<uint32_t>(exposureTime * 16.0f));
   }
 
-  outColor = (accum / static_cast<float>(num_rays)) * exposureTime;
+  glm::vec3 accum{0.0f};
+  for (uint32_t r = 0; r < num_rays; ++r) {
+    float tx = sample.position.x + jitter(rng) * pixel_span.x;
+    float ty = sample.position.y + jitter(rng) * pixel_span.y;
+    glm::vec3 dir = glm::normalize(forward + tx * right + ty * up);
+    glm::vec3 radiance = sample_image(skybox, direction_to_equirectangular(dir));
+    accum += radiance + glm::vec3{read_noise(rng), read_noise(rng), read_noise(rng)};
+  }
+
+  outColor = glm::max((accum / static_cast<float>(num_rays)) * exposureTime, 0.0f);
+}
+
+void expose_rect(const glm::vec2& position,
+                 const Sensor& sensor,
+                 const Image& skybox,
+                 uint32_t x,
+                 uint32_t y,
+                 uint32_t w,
+                 uint32_t h,
+                 Image& image,
+                 const float exposureTime,
+                 const uint32_t num_rays) {
+  x = std::min(x, sensor.width);
+  y = std::min(y, sensor.height);
+  w = std::min(w, sensor.width - x);
+  h = std::min(h, sensor.height - y);
+
+  constexpr float kPi = std::numbers::pi_v<float>;
+  float aspect = static_cast<float>(sensor.width) /
+                 static_cast<float>(std::max(1u, sensor.height));
+  float tan_half_y = std::tan(0.5f * sensor.fov_y_deg * (kPi / 180.0f));
+  float tan_half_x = tan_half_y * aspect;
+  glm::vec2 pixel_span{
+      (2.0f * tan_half_x) / static_cast<float>(std::max(1u, sensor.width)),
+      (2.0f * tan_half_y) / static_cast<float>(std::max(1u, sensor.height)),
+  };
+
+  image.width = w;
+  image.height = h;
+  image.buffer.resize(static_cast<size_t>(image.width) * image.height * 3);
+
+  for (uint32_t row = 0; row < h; ++row) {
+    for (uint32_t col = 0; col < w; ++col) {
+      const auto& sample =
+          sensor.samples[static_cast<size_t>(y + row) * sensor.width + (x + col)];
+      glm::vec3 val{0.0f};
+#ifdef SS_RAYCAST
+      raycast_pixel_expose(val, position, sample, skybox, exposureTime, num_rays, pixel_span);
+#else
+      direct_pixel_expose(val, position, sample, skybox, exposureTime,
+                          num_rays == 0 ? 1u : num_rays);
+#endif
+
+      size_t idx = (static_cast<size_t>(row) * image.width + col) * 3;
+      image.buffer[idx] = val.r;
+      image.buffer[idx + 1] = val.g;
+      image.buffer[idx + 2] = val.b;
+    }
+  }
 }
 
 void expose(const glm::vec2& position,
@@ -118,26 +212,7 @@ void expose(const glm::vec2& position,
             const Image& skybox,
             Image& image,
             const float exposureTime) {
-  image.width = sensor.width;
-  image.height = sensor.height;
-  image.buffer.resize(image.width * image.height * 3);
-
-  for (uint32_t i = 0; i < sensor.height; ++i) {
-    for (uint32_t j = 0; j < sensor.width; ++j) {
-      const auto& sample = sensor.samples[i * sensor.width + j];
-      glm::vec3 val{0.0f};
-#ifdef SS_RAYCAST
-      raycast_pixel_expose(val, position, sample, skybox, exposureTime);
-#else
-      direct_pixel_expose(val, position, sample, skybox, exposureTime);
-#endif
-
-      size_t idx = (i * image.width + j) * 3;
-      image.buffer[idx] = val.r;
-      image.buffer[idx + 1] = val.g;
-      image.buffer[idx + 2] = val.b;
-    }
-  }
+  expose_rect(position, sensor, skybox, 0, 0, sensor.width, sensor.height, image, exposureTime, 0);
 }
 
 void capture(const glm::vec2& position,
@@ -190,9 +265,12 @@ void load_image(const std::filesystem::path& path, Image& image) {
     image.height = static_cast<uint32_t>(h);
     image.buffer.resize(static_cast<size_t>(w) * h * 3);
     for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
-      image.buffer[i * 3 + 0] = rgba[i * 4 + 0];
-      image.buffer[i * 3 + 1] = rgba[i * 4 + 1];
-      image.buffer[i * 3 + 2] = rgba[i * 4 + 2];
+      float r = rgba[i * 4 + 0];
+      float g = rgba[i * 4 + 1];
+      float b = rgba[i * 4 + 2];
+      image.buffer[i * 3 + 0] = std::isfinite(r) ? std::max(0.0f, r) : 0.0f;
+      image.buffer[i * 3 + 1] = std::isfinite(g) ? std::max(0.0f, g) : 0.0f;
+      image.buffer[i * 3 + 2] = std::isfinite(b) ? std::max(0.0f, b) : 0.0f;
     }
     free(rgba);
     return;
@@ -203,7 +281,8 @@ void load_image(const std::filesystem::path& path, Image& image) {
   image.height = static_cast<uint32_t>(h);
   image.buffer.resize(static_cast<size_t>(w) * h * 3);
   for (size_t i = 0; i < image.buffer.size(); ++i) {
-    image.buffer[i] = data[i] / 255.0f;
+    // Convert sRGB 8-bit fallback textures to linear so tone_mapping doesn't double-gamma
+    image.buffer[i] = std::pow(data[i] / 255.0f, 2.2f);
   }
   stbi_image_free(data);
 }
