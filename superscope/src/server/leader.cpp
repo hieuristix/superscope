@@ -71,6 +71,7 @@ void LeaderCtx::accept_loop() {
         socklen_t   cl  = sizeof(ca);
         int         cfd = accept(m_srv_sock.fd(), (sockaddr*)&ca, &cl);
         if (cfd < 0) break;
+        Socket::set_timeouts(cfd, 5000, 5000);
         std::thread([this, cfd]() {
             handle_client(cfd);
             ::close(cfd);
