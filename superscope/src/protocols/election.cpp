@@ -114,6 +114,7 @@ void Election::send_msg(const Endpoint& dst, const std::vector<uint8_t>& payload
 void Election::reset() {
     std::lock_guard<std::mutex> lk(m_mtx);
     m_in_progress = false;
+    m_announced   = false;
 }
 
 void Election::start_election() {
@@ -159,7 +160,11 @@ void Election::on_message_lcr(const std::vector<uint8_t>& payload) {
 
         if (type == ElectionMessageType::Candidate) {
             if (message_id == m_local_id) {
-                elected      = m_local_id;
+                m_in_progress = false;
+                if (!m_announced) {
+                    m_announced = true;
+                    elected     = m_local_id;
+                }
                 forward_type = ElectionMessageType::Leader;
                 forward_id   = m_local_id;
                 destination  = *next;
