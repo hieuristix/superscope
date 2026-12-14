@@ -92,6 +92,10 @@ struct TileHeader {
     // number of satellites merged into this tile
     uint32_t stage_hops;
 
+    // sub-rect origin in full capture image
+    uint32_t x;
+    uint32_t y;
+
     // tile width in pixels
     uint32_t width;
 

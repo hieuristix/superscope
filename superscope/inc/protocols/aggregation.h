@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <mutex>
@@ -25,13 +26,16 @@ struct Tile {
     // this is needed to compute the weight during merging
     uint32_t hops{0};
 
+    // sub-rect origin in full capture image
+    uint32_t x{0}, y{0};
+
     // tile width in pixels
     uint32_t w{0};
 
     // tile height in pixels
     uint32_t h{0};
 
-    // row-major normalized pixel intensities in [0, 1]
+    // row-major pre-multiplied (r*w, g*w, b*w, w) floats where w = accumulated rays
     std::vector<float> pixels;
 };
 
@@ -77,11 +81,22 @@ struct Aggregator {
     // update routing info when swarm membership or leader changes
     void update_topology(const std::vector<NodeInfo>& members, NodeId leader_id);
 
+    // return this node's assigned sub-rectangle in the current tree
+    TileRect local_rect(uint32_t full_w, uint32_t full_h) const;
+
+    // fold sub-rect tile b into parent tile a
+    static void fold_left(Tile& a, const Tile& b);
+
  private:
+    using Clock = std::chrono::steady_clock;
+
     // the collection of tiles received from children plus local tile
     struct Epoch {
         std::optional<Tile>              local;
         std::unordered_map<NodeId, Tile> received;
+        std::vector<NodeId>              expected_children;
+        Clock::time_point                deadline{};
+        bool                             pinned{false};
     };
 
     // pending outgoing tile after releasing m_mtx
@@ -91,7 +106,7 @@ struct Aggregator {
     };
 
     // reduce and pop epoch if local and all child tiles have arrived (caller holds m_mtx)
-    std::optional<FlushResult> try_flush_locked(SeqNum seq);
+    std::optional<FlushResult> try_flush_locked(SeqNum seq, bool force = false);
 
     // dispatch a completed flush result outside m_mtx
     void dispatch_flush(const std::optional<FlushResult>& res);
@@ -101,9 +116,6 @@ struct Aggregator {
 
     // send a framed tile over tcp to dst
     void send_tile(const Endpoint& dst, const Tile& tile);
-
-    // fold tile b into accumulator a in-place using weighted average
-    static void fold_left(Tile& a, const Tile& b);
 
     // resolve tile tcp endpoint
     static Endpoint tile_endpoint(const NodeInfo& info);

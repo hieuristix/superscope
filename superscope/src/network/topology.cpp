@@ -108,6 +108,56 @@ std::vector<NodeInfo> BinaryTreeTopology::children() const {
     return out;
 }
 
+int BinaryTreeTopology::levels_below() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    int                         i = local_index(), n = (int)m_nodes.size();
+    if (i < 0 || n <= 1) return 0;
+    int h = 0, d = 0;
+    for (int k = n - 1; k > 0; k = (k - 1) / 2) ++h;
+    for (int k = i; k > 0; k = (k - 1) / 2) ++d;
+    return std::max(0, h - d);
+}
+
+TileRect BinaryTreeTopology::tile_rect(uint32_t full_w,
+                                       uint32_t full_h,
+                                       uint32_t min_tile) const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    TileRect                    r{0, 0, full_w, full_h};
+    int                         idx = local_index(), n = (int)m_nodes.size();
+    if (idx <= 0 || n <= 1) return r;
+
+    std::vector<int> path;
+    for (int cur = idx; cur > 0; cur = (cur - 1) / 2) path.push_back(cur);
+
+    int cur = 0;
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        int  child = *it;
+        bool split = (2 * cur + 2 < n) && (r.w > min_tile || r.h > min_tile);
+        if (split) {
+            bool right = (child == 2 * cur + 2);
+            if (r.w >= r.h) {
+                uint32_t half = r.w / 2;
+                if (right) {
+                    r.x += half;
+                    r.w -= half;
+                } else {
+                    r.w = half;
+                }
+            } else {
+                uint32_t half = r.h / 2;
+                if (right) {
+                    r.y += half;
+                    r.h -= half;
+                } else {
+                    r.h = half;
+                }
+            }
+        }
+        cur = child;
+    }
+    return r;
+}
+
 std::vector<NodeInfo> BinaryTreeTopology::all_members() const {
     std::lock_guard<std::mutex> lk(m_mtx);
     return m_nodes;

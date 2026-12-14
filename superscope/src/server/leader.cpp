@@ -146,11 +146,19 @@ void LeaderCtx::handle_client(int fd) {
             }
         }
         if (ready) {
-            Image img = {
-                .width  = ready->w,
-                .height = ready->h,
-                .buffer = std::move(ready->pixels),
-            };
+            size_t npix = static_cast<size_t>(ready->w) * ready->h;
+            Image  img{.width = ready->w, .height = ready->h, .buffer = {}};
+            if (ready->pixels.size() == npix * 4) {
+                img.buffer.resize(npix * 3);
+                for (size_t i = 0; i < npix; ++i) {
+                    float w               = std::max(1.0f, ready->pixels[i * 4 + 3]);
+                    img.buffer[i * 3 + 0] = ready->pixels[i * 4 + 0] / w;
+                    img.buffer[i * 3 + 1] = ready->pixels[i * 4 + 1] / w;
+                    img.buffer[i * 3 + 2] = ready->pixels[i * 4 + 2] / w;
+                }
+            } else {
+                img.buffer = std::move(ready->pixels);
+            }
             send_framed(fd, encode_ppm(img));
         }
     }

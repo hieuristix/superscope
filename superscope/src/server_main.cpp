@@ -39,7 +39,7 @@ int main(int argc, char* argv[]) {
 
     Endpoint tcp = {.ip = ip, .port = 0};
     Endpoint hb  = {.ip = ip, .port = 0};
-    CameraFOV fov = {.h_deg = 60, .v_deg = 45, .w = 320, .h = 240};
+    CameraFOV fov = {.h_deg = 80, .v_deg = 45, .w = 1024, .h = 512};
 
     ServerNode node(id, tcp, hb, fov, orbit, kDiscoveryPort);
     node.start();

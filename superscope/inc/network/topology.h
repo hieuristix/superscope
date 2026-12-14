@@ -67,6 +67,12 @@ struct BinaryTreeTopology {
     // return 0, 1, or 2 child nodes of this node
     std::vector<NodeInfo> children() const;
 
+    // number of tree levels below this node (0 for leaves)
+    int levels_below() const;
+
+    // compute sub-rectangle assigned to this node by halving down to min_tile
+    TileRect tile_rect(uint32_t full_w, uint32_t full_h, uint32_t min_tile = kMinTileSize) const;
+
     // return all members in level-order (index 0 is root)
     std::vector<NodeInfo> all_members() const;
 

@@ -137,7 +137,8 @@ void raycast_pixel_expose(glm::vec3& outColor,
                           const glm::vec2& pixel_span) {
   static thread_local std::mt19937 rng{std::random_device{}()};
   std::uniform_real_distribution<float> jitter(-0.5f, 0.5f);
-  std::normal_distribution<float> read_noise(0.0f, 0.0004f);
+  std::normal_distribution<float> read_noise(0.0f, 0.003f);
+  std::normal_distribution<float> shot_noise(0.0f, 0.8f);
 
   glm::vec3 right, up, forward;
   equirectangular_basis(position, right, up, forward);
@@ -152,7 +153,9 @@ void raycast_pixel_expose(glm::vec3& outColor,
     float ty = sample.position.y + jitter(rng) * pixel_span.y;
     glm::vec3 dir = glm::normalize(forward + tx * right + ty * up);
     glm::vec3 radiance = sample_image(skybox, direction_to_equirectangular(dir));
-    accum += radiance + glm::vec3{read_noise(rng), read_noise(rng), read_noise(rng)};
+    glm::vec3 shot = radiance * glm::vec3{shot_noise(rng), shot_noise(rng), shot_noise(rng)};
+    glm::vec3 read{read_noise(rng), read_noise(rng), read_noise(rng)};
+    accum += radiance + shot + read;
   }
 
   outColor = glm::max((accum / static_cast<float>(num_rays)) * exposureTime, 0.0f);
