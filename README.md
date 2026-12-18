@@ -143,6 +143,61 @@ sudo firewall-cmd --reload
 
 ## Architecture
 
+### Swarm Architecture
+
+```mermaid
+flowchart BT
+    subgraph Swarm ["CubeSat Swarm (Peers: All-to-All UDP Heartbeats every 500 ms)"]
+        W1["Worker (ID 1)<br/>Leaf"]
+        W2["Worker (ID 2)<br/>Left Child"]
+        W3["Worker (ID 3)<br/>Right Child"]
+        Leader["Swarm Leader (ID 4)<br/>Coordinator, Sequencer & Root"]
+    end
+
+    GS["Ground Station<br/>(Client)"]
+
+    %% Complete Binary Tree Aggregation (upward to Leader)
+    W1 -->|"4. TCP Tile"| W2
+    W2 -->|"4. TCP Partial Aggregate"| Leader
+    W3 -->|"4. TCP Tile"| Leader
+
+    %% Unidirectional LCR Ring (sorted by ID, includes Leader)
+    W1 -.->|"5. LCR Election (TCP)"| W2
+    W2 -.->|"5. LCR Election (TCP)"| W3
+    W3 -.->|"5. LCR Election (TCP)"| Leader
+    Leader -.->|"5. LCR Election (TCP)"| W1
+
+    %% Total-Order Multicast (CaptureCmd, SeqSync / ACK, NACK)
+    Leader ==>|"3. UDP Multicast (:12000)"| W1
+    Leader ==>|"3. UDP Multicast (:12000)"| W2
+    Leader ==>|"3. UDP Multicast (:12000)"| W3
+
+    %% Client <-> Leader
+    Leader <==>|"2. TCP Job & Panorama"| GS
+    Leader <-.->|"1. UDP Discovery (:9000)"| GS
+
+    %% Legend
+    subgraph Legend ["Legend"]
+        direction LR
+        LD1[" "] <-.->|"UDP Discovery (:9000)"| LD2[" "]
+        LC1[" "] <==>|"TCP Client Job & Panorama"| LC2[" "]
+        LM1[" "] ==>|"UDP Ordered Multicast (:12000)"| LM2[" "]
+        LT1[" "] -->|"TCP Binary-Tree Aggregation"| LT2[" "]
+        LR1[" "] -.->|"TCP Unidirectional LCR Ring"| LR2[" "]
+    end
+
+    classDef invis fill:none,stroke:none
+    class LD1,LD2,LC1,LC2,LM1,LM2,LT1,LT2,LR1,LR2 invis
+
+    linkStyle 0,1,2,15 stroke:#1565c0,stroke-width:2px
+    linkStyle 3,4,5,6,16 stroke:#7b1fa2,stroke-width:1.5px
+    linkStyle 7,8,9,14 stroke:#e65100,stroke-width:2.5px
+    linkStyle 10,13 stroke:#2e7d32,stroke-width:2.5px
+    linkStyle 11,12 stroke:#666666,stroke-width:1.5px
+```
+
+### Internal Node Architecture
+
 ```
                       ┌──────────────────────────────────────────┐
                       │           client_main (Client)           │

@@ -273,6 +273,33 @@ void test_case6_cascading_crash_lone_survivor() {
     std::cout << "PASS: Case 6 - Cascading crash to lone survivor (single become_leader)\n";
 }
 
+// Case 7: Leader announcement lost mid-ring -> the winner must accept a lower-id
+// Candidate retry and re-announce instead of wedging every future election.
+void test_case7_lost_leader_message_recovery() {
+    FailoverCluster c;
+    c.init({1, 2, 3}, /*initial_leader=*/3);
+    c.crash(3);
+
+    c.on_fail(2, 3);
+    c.on_fail(1, 3);
+
+    // Run until node 2 wins; its Leader(2) message is now queued for node 1.
+    while (c.nodes[2].became_leader_calls == 0) assert(c.deliver_one());
+    c.queue.clear(); // simulate the Leader lap being lost on the wire
+
+    // Node 1's bootstrap stall timer restarts its election.
+    c.nodes[1].elec->reset();
+    c.nodes[1].elec->start_election();
+    c.drain();
+
+    assert(c.nodes[2].state == NodeState::Leader);
+    assert(c.nodes[2].became_leader_calls == 1); // no duplicate on_elected
+    assert(c.nodes[1].state == NodeState::Worker);
+    assert(c.nodes[1].leader_id == 2);
+    assert(c.queue.empty());
+    std::cout << "PASS: Case 7 - Lost Leader message recovered without duplicate election\n";
+}
+
 int test_heartbeat_detector() {
     std::atomic<int>    failures{0};
     std::atomic<NodeId> failed_id{0};
@@ -348,6 +375,7 @@ int main() {
     test_case4_leader_crash_election_already_finished();
     test_case5_worker_crash_during_startup_election();
     test_case6_cascading_crash_lone_survivor();
+    test_case7_lost_leader_message_recovery();
 
     if (test_heartbeat_detector() != 0) return 1;
 

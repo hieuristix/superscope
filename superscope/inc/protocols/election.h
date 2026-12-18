@@ -80,6 +80,9 @@ struct Election {
     // true while an election is underway
     bool m_in_progress{false};
 
+    // true after Candidate(local) won in this term
+    bool m_announced{false};
+
     // listening tcp socket for incoming election messages
     Socket m_srv;
 
