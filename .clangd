@@ -1,0 +1,5 @@
+# superscope sources build net-only; viewer sources use build/ (auto-discovered)
+If:
+  PathMatch: superscope/.*
+CompileFlags:
+  CompilationDatabase: build-net

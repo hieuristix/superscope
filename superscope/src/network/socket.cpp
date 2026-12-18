@@ -1,10 +1,15 @@
 #include "network/socket.h"
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -33,6 +38,14 @@ void Socket::close() {
     }
 }
 
+uint16_t Socket::local_port() const {
+    if (m_fd < 0) return 0;
+    sockaddr_in a{};
+    socklen_t   len = sizeof(a);
+    if (getsockname(m_fd, (sockaddr*)&a, &len) < 0) return 0;
+    return ntohs(a.sin_port);
+}
+
 static void set_opt(int fd, int lvl, int opt, int val = 1) {
     setsockopt(fd, lvl, opt, &val, sizeof(val));
 }
@@ -52,7 +65,19 @@ Socket Socket::tcp_server(uint16_t port, int backlog) {
     return s;
 }
 
-Socket Socket::tcp_client(const std::string& ip, uint16_t port) {
+void Socket::set_timeouts(int fd, int recv_ms, int send_ms) {
+    if (fd < 0) return;
+    if (recv_ms > 0) {
+        timeval tv{recv_ms / 1000, (recv_ms % 1000) * 1000};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    }
+    if (send_ms > 0) {
+        timeval tv{send_ms / 1000, (send_ms % 1000) * 1000};
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    }
+}
+
+Socket Socket::tcp_client(const std::string& ip, uint16_t port, int timeout_ms) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
     Socket      s(fd);
@@ -60,8 +85,33 @@ Socket Socket::tcp_client(const std::string& ip, uint16_t port) {
     a.sin_family = AF_INET;
     a.sin_port   = htons(port);
     inet_pton(AF_INET, ip.c_str(), &a.sin_addr);
-    if (connect(fd, (sockaddr*)&a, sizeof(a)) < 0)
-        throw std::runtime_error("connect failed to " + ip);
+
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (timeout_ms > 0 && flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+    int rc = connect(fd, (sockaddr*)&a, sizeof(a));
+    if (rc < 0) {
+        int err = errno;
+        if (err == EINPROGRESS && timeout_ms > 0) {
+            pollfd pfd{.fd = fd, .events = POLLOUT, .revents = 0};
+            int    pr = poll(&pfd, 1, timeout_ms);
+            if (pr == 0) {
+                err = ETIMEDOUT;
+            } else if (pr < 0) {
+                err = errno;
+            } else {
+                socklen_t len = sizeof(err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0) err = errno;
+            }
+        }
+        if (err != 0) {
+            throw std::runtime_error("connect failed to " + ip + ":" + std::to_string(port) +
+                                     ": " + std::strerror(err));
+        }
+    }
+
+    if (timeout_ms > 0 && flags >= 0) fcntl(fd, F_SETFL, flags);
+    if (timeout_ms > 0) set_timeouts(fd, 0, 2000);
     return s;
 }
 
@@ -82,10 +132,13 @@ Socket Socket::udp_listener(uint16_t port, bool broadcast) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) throw std::runtime_error("socket failed");
     Socket s(fd);
-    set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
+    // port 0 must get a unique port; reuse options let the kernel hand out one in use
+    if (port != 0) {
+        set_opt(fd, SOL_SOCKET, SO_REUSEADDR);
 #ifdef SO_REUSEPORT
-    set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
+        set_opt(fd, SOL_SOCKET, SO_REUSEPORT);
 #endif
+    }
     if (broadcast) set_opt(fd, SOL_SOCKET, SO_BROADCAST);
     sockaddr_in a{};
     a.sin_family      = AF_INET;
@@ -97,6 +150,7 @@ Socket Socket::udp_listener(uint16_t port, bool broadcast) {
 }
 
 std::string detect_local_ipv4() {
+    if (const char* env_ip = std::getenv("SS_BIND_IP"); env_ip && *env_ip) return env_ip;
     ifaddrs* ifa = nullptr;
     if (getifaddrs(&ifa) != 0) return "127.0.0.1";
     std::string result = "127.0.0.1";

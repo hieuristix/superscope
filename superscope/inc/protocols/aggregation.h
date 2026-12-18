@@ -62,6 +62,9 @@ struct Aggregator {
     // bind tcp tile listener on tile_port and start receive thread
     void start(uint16_t tile_port);
 
+    // return the port the tile listener actually bound (0 before start)
+    uint16_t bound_port() const { return m_srv.local_port(); }
+
     // stop tile receive loop and close listener socket
     void stop();
 

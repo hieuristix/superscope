@@ -22,6 +22,9 @@ struct WorkerCtx {
     // start multicast reception and aggregator tile listener
     void start();
 
+    // return the port the tile listener actually bound (0 before start)
+    uint16_t tile_port() const { return m_agg.bound_port(); }
+
     // stop multicast reception and aggregator tile listener
     void stop();
 

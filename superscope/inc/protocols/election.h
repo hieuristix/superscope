@@ -31,6 +31,9 @@ struct Election {
     // bind tcp listener on tcp_port and start receive thread
     void start(uint16_t tcp_port);
 
+    // return the port the election listener actually bound (0 before start)
+    uint16_t bound_port() const;
+
     // stop receive loop and close listener socket
     void stop();
 
@@ -42,6 +45,9 @@ struct Election {
 
     // handle an incoming lcr election message
     void on_message_lcr(const std::vector<uint8_t>& payload);
+
+    // update ring without restarting; returns true if the ring changed mid-election
+    bool update_members(const std::vector<NodeInfo>& members);
 
     // update the protocol with the latest active swarm membership
     void on_membership_changed(const std::vector<NodeInfo>& members);
@@ -73,6 +79,9 @@ struct Election {
 
     // true while an election is underway
     bool m_in_progress{false};
+
+    // true after Candidate(local) won in this term
+    bool m_announced{false};
 
     // listening tcp socket for incoming election messages
     Socket m_srv;

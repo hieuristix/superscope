@@ -14,8 +14,8 @@ namespace ss {
 
 // crash failure detector
 struct FailureDetector {
-    // invoked when a peer is suspected or confirmed dead
-    using OnNodeFailed = std::function<void(NodeId)>;
+    // invoked for all peers confirmed dead in a check pass
+    using OnNodeFailed = std::function<void(const std::vector<NodeId>&)>;
 
     // initialize failure detector with local id, bind endpoint, and failure callback
     FailureDetector(NodeId local_id, const Endpoint& bind_ep, OnNodeFailed on_fail);
@@ -25,6 +25,9 @@ struct FailureDetector {
 
     // start background liveness monitoring
     void start();
+
+    // return the port the heartbeat listener actually bound (0 before start)
+    uint16_t bound_port() const { return m_socket.local_port(); }
 
     // stop background liveness monitoring
     void stop();

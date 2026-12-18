@@ -27,6 +27,9 @@ struct Socket {
     // return the underlying posix file descriptor
     int fd() const { return m_fd; }
 
+    // return the local port the socket is bound to (0 if unbound)
+    uint16_t local_port() const;
+
     // return true if the socket holds an open descriptor
     bool valid() const { return m_fd >= 0; }
 
@@ -34,10 +37,13 @@ struct Socket {
     void close();
 
     // create a bound and listening tcp server socket
-    static Socket tcp_server(uint16_t port, int backlog = 10);
+    static Socket tcp_server(uint16_t port, int backlog = 128);
 
-    // create a tcp client socket connected to ip:port
-    static Socket tcp_client(const std::string& ip, uint16_t port);
+    // create a tcp client socket connected to ip:port with bounded connect timeout
+    static Socket tcp_client(const std::string& ip, uint16_t port, int timeout_ms = 500);
+
+    // apply SO_RCVTIMEO / SO_SNDTIMEO in milliseconds to a socket fd (0 leaves unchanged)
+    static void set_timeouts(int fd, int recv_ms, int send_ms);
 
     // create an unbound udp socket for sending
     static Socket udp_sender();

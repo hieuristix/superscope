@@ -34,6 +34,12 @@ struct ServerNode {
     // return the current lifecycle state of this node
     NodeState state() const { return m_state.load(); }
 
+    // return the local tcp endpoint actually bound (valid after start)
+    const Endpoint& tcp_endpoint() const { return m_tcp; }
+
+    // return the local heartbeat endpoint actually bound (valid after start)
+    const Endpoint& hb_endpoint() const { return m_hb; }
+
  private:
     // transition the lifecycle state of this node
     void transition(NodeState s);
@@ -50,17 +56,17 @@ struct ServerNode {
     // merge an incoming swarm view and notify protocols of membership changes
     void on_view(const std::vector<NodeInfo>& members);
 
-    // remove a failed node from topology and trigger re-election
-    void on_fail(NodeId dead);
+    // remove failed nodes from topology and trigger re-election
+    void on_fail(const std::vector<NodeId>& dead);
 
     // switch into leader or worker role once an election finishes
     void on_elected(NodeId leader);
 
-    // insert a member into m_members; return true if newly added
+    // insert or refresh a member in m_members; return true if new or changed
     bool add_member(const NodeInfo& info);
 
-    // remove a member from m_members by id
-    void remove_member(NodeId id);
+    // remove all members from m_members by id
+    bool remove_member(const std::vector<NodeId>& id);
 
     // return sorted snapshot of all known members
     std::vector<NodeInfo> all_members() const;
@@ -107,6 +113,12 @@ struct ServerNode {
     // udp discovery protocol handler
     std::unique_ptr<Discovery> m_disc;
 
+    // udp port used for discovery traffic
+    uint16_t m_disc_port;
+
+    // tcp port of the active leader's client listener (0 when not leader)
+    std::atomic<uint16_t> m_client_port{0};
+
     // failure detector
     std::unique_ptr<FailureDetector> m_fd;
 
@@ -124,6 +136,9 @@ struct ServerNode {
 
     // background thread for bootstrap and recovery ticks
     std::thread m_boot_thr;
+
+    // coalesces membership/failover election triggers onto bootstrap_loop's 500ms tick
+    std::atomic<bool> m_need_election{false};
 };
 
 }  // namespace ss

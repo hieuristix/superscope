@@ -17,6 +17,9 @@ std::optional<LeaderInfo> Client::cached_leader() const {
 
 void Client::clear_leader() {
     m_leader.reset();
+
+    // drain any stale or duplicate replies left in the udp buffer
+    while (m_disc.poll_once(nullptr, nullptr, nullptr, nullptr, 0)) {}
 }
 
 std::optional<LeaderInfo> Client::discover_leader() {

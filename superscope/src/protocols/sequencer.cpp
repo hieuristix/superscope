@@ -67,11 +67,7 @@ SeqNum Sequencer::broadcast_capture() {
     {
         std::lock_guard<std::mutex> lk(m_mtx);
         seq = m_seq++;
-        LogicalTs ts = m_ts++;
-        CapturePayload payload = {
-            .seq_num = hton64(seq),
-            .logical_ts = hton64(ts),
-        };
+        CapturePayload payload = {.seq_num = hton64(seq)};
         pkt = build_packet(MsgType::CaptureCmd, m_local_id, &payload, sizeof(payload));
         m_history[seq] = pkt;
         prune_history_locked();

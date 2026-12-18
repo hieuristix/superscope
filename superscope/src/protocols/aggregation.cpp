@@ -143,6 +143,7 @@ void Aggregator::recv_loop() {
         socklen_t   pl  = sizeof(pa);
         int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
         if (pfd < 0) break;
+        Socket::set_timeouts(pfd, 5000, 5000);
         while (m_running) {
             std::vector<uint8_t> frm;
             if (!recv_framed(pfd, frm)) break;
@@ -176,7 +177,7 @@ void Aggregator::fold_left(Tile& a, const Tile& b) {
 }
 
 Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {
-    return {.ip = info.tcp.ip, .port = port_for_node(info.tcp.ip, kTilePortBase, info.id)};
+    return {.ip = info.tcp.ip, .port = info.tile_port};
 }
 
 }  // namespace ss

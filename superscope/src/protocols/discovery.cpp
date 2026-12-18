@@ -10,10 +10,12 @@ namespace ss {
 
 static constexpr size_t kBuf = 4096;
 
-Discovery::Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port)
+Discovery::Discovery(NodeId id, const Endpoint& tcp, const Endpoint& hb, uint16_t listen_port,
+                     uint16_t tile_port)
     : m_id(id),
       m_tcp(tcp),
       m_hb(hb),
+      m_tile_port(tile_port),
       m_sock(Socket::mcast_duplex(kMulticastGroup, listen_port, true)) {}
 
 Discovery::~Discovery() {
@@ -39,11 +41,12 @@ static std::vector<uint8_t> encode_view_payload(const std::vector<NodeInfo>& mem
     std::vector<uint8_t> payload;
     for (const auto& m : members) {
         JoinPayload e = {
-            .node_id  = htonl(m.id),
-            .tcp_ip   = {},
-            .tcp_port = htons(m.tcp.port),
-            .hb_ip    = {},
-            .hb_port  = htons(m.hb.port),
+            .node_id   = htonl(m.id),
+            .tcp_ip    = {},
+            .tcp_port  = htons(m.tcp.port),
+            .hb_ip     = {},
+            .hb_port   = htons(m.hb.port),
+            .tile_port = htons(m.tile_port),
         };
         std::strncpy(e.tcp_ip, m.tcp.ip.c_str(), 15);
         std::strncpy(e.hb_ip, m.hb.ip.c_str(), 15);
@@ -59,11 +62,12 @@ static void udp_broadcast_both(Socket& sock, const std::vector<uint8_t>& pkt) {
 
 void Discovery::broadcast_join() {
     JoinPayload p = {
-        .node_id  = htonl(m_id),
-        .tcp_ip   = {},
-        .tcp_port = htons(m_tcp.port),
-        .hb_ip    = {},
-        .hb_port  = htons(m_hb.port),
+        .node_id   = htonl(m_id),
+        .tcp_ip    = {},
+        .tcp_port  = htons(m_tcp.port),
+        .hb_ip     = {},
+        .hb_port   = htons(m_hb.port),
+        .tile_port = htons(m_tile_port),
     };
     std::strncpy(p.tcp_ip, m_tcp.ip.c_str(), 15);
     std::strncpy(p.hb_ip, m_hb.ip.c_str(), 15);
@@ -128,9 +132,10 @@ bool Discovery::poll_once(OnJoin        on_join,
         JoinPayload p{};
         std::memcpy(&p, pl, sizeof(p));
         NodeInfo info = {
-            .id  = ntohl(p.node_id),
-            .tcp = {.ip = p.tcp_ip, .port = ntohs(p.tcp_port)},
-            .hb  = {.ip = p.hb_ip, .port = ntohs(p.hb_port)},
+            .id        = ntohl(p.node_id),
+            .tcp       = {.ip = p.tcp_ip, .port = ntohs(p.tcp_port)},
+            .hb        = {.ip = p.hb_ip, .port = ntohs(p.hb_port)},
+            .tile_port = ntohs(p.tile_port),
         };
         if (on_join) on_join(info, sender_ep);
 
@@ -141,9 +146,10 @@ bool Discovery::poll_once(OnJoin        on_join,
             JoinPayload e{};
             std::memcpy(&e, pl + i * sizeof(e), sizeof(e));
             NodeInfo info = {
-                .id  = ntohl(e.node_id),
-                .tcp = {.ip = e.tcp_ip, .port = ntohs(e.tcp_port)},
-                .hb  = {.ip = e.hb_ip, .port = ntohs(e.hb_port)},
+                .id        = ntohl(e.node_id),
+                .tcp       = {.ip = e.tcp_ip, .port = ntohs(e.tcp_port)},
+                .hb        = {.ip = e.hb_ip, .port = ntohs(e.hb_port)},
+                .tile_port = ntohs(e.tile_port),
             };
             members.push_back(info);
         }

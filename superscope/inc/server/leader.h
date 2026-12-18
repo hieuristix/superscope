@@ -27,6 +27,9 @@ struct LeaderCtx {
     // start the client tcp accept loop thread
     void start();
 
+    // return the port the client listener bound (0 if unavailable)
+    uint16_t client_port() const { return m_srv_sock.local_port(); }
+
     // shut down client listener and wake any queued jobs
     void stop();
 
