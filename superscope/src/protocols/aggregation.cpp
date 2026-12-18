@@ -1,8 +1,10 @@
 #include "protocols/aggregation.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cstring>
 #include "logger.h"
 #include "network/framing.h"
@@ -11,14 +13,15 @@
 namespace ss {
 
 std::vector<uint8_t> encode_tile(const Tile& t) {
-    TileHeader h = {
-        .tile_id     = htonl(t.id),
-        .seq_num     = hton64(t.seq),
-        .stage_hops  = htonl(t.hops),
-        .width       = htonl(t.w),
-        .height      = htonl(t.h),
-        .pixel_count = htonl((uint32_t)t.pixels.size()),
-    };
+    TileHeader h{};
+    h.tile_id     = htonl(t.id);
+    h.seq_num     = hton64(t.seq);
+    h.stage_hops  = htonl(t.hops);
+    h.x           = htonl(t.x);
+    h.y           = htonl(t.y);
+    h.width       = htonl(t.w);
+    h.height      = htonl(t.h);
+    h.pixel_count = htonl((uint32_t)t.pixels.size());
 
     std::vector<uint8_t> out(sizeof(h) + t.pixels.size() * sizeof(float));
     std::memcpy(out.data(), &h, sizeof(h));
@@ -33,6 +36,8 @@ bool decode_tile(const uint8_t* data, size_t len, Tile& out) {
     out.id      = ntohl(h.tile_id);
     out.seq     = ntoh64(h.seq_num);
     out.hops    = ntohl(h.stage_hops);
+    out.x       = ntohl(h.x);
+    out.y       = ntohl(h.y);
     out.w       = ntohl(h.width);
     out.h       = ntohl(h.height);
     uint32_t pc = ntohl(h.pixel_count);
@@ -74,8 +79,15 @@ void Aggregator::submit_local(const Tile& tile) {
     std::optional<FlushResult> res;
     {
         std::lock_guard<std::mutex> lk(m_mtx);
-        m_epochs[tile.seq].local = tile;
-        res                      = try_flush_locked(tile.seq);
+        auto&                       ep = m_epochs[tile.seq];
+        if (!ep.pinned) {
+            ep.pinned = true;
+            for (const auto& c : m_topo.children()) ep.expected_children.push_back(c.id);
+            int lvls    = std::max(1, m_topo.levels_below());
+            ep.deadline = Clock::now() + std::chrono::milliseconds(lvls * 500);
+        }
+        ep.local = tile;
+        res      = try_flush_locked(tile.seq);
     }
     dispatch_flush(res);
 }
@@ -84,8 +96,15 @@ void Aggregator::on_remote_tile(NodeId from, const Tile& tile) {
     std::optional<FlushResult> res;
     {
         std::lock_guard<std::mutex> lk(m_mtx);
-        m_epochs[tile.seq].received[from] = tile;
-        res                               = try_flush_locked(tile.seq);
+        auto&                       ep = m_epochs[tile.seq];
+        if (!ep.pinned) {
+            ep.pinned = true;
+            for (const auto& c : m_topo.children()) ep.expected_children.push_back(c.id);
+            int lvls    = std::max(1, m_topo.levels_below());
+            ep.deadline = Clock::now() + std::chrono::milliseconds(lvls * 500);
+        }
+        ep.received[from] = tile;
+        res               = try_flush_locked(tile.seq);
     }
     dispatch_flush(res);
 }
@@ -98,25 +117,24 @@ void Aggregator::update_topology(const std::vector<NodeInfo>& members, NodeId le
     }
 }
 
-std::optional<Aggregator::FlushResult> Aggregator::try_flush_locked(SeqNum seq) {
-    // check if seq num is valid
+TileRect Aggregator::local_rect(uint32_t full_w, uint32_t full_h) const {
+    return m_topo.tile_rect(full_w, full_h);
+}
+
+std::optional<Aggregator::FlushResult> Aggregator::try_flush_locked(SeqNum seq, bool force) {
     auto it = m_epochs.find(seq);
     if (it == m_epochs.end() || !it->second.local.has_value()) return std::nullopt;
 
-    auto children = m_topo.children();
-
-    // check if has received all result from children
-    for (const auto& child : children) {
-        if (!it->second.received.count(child.id)) return std::nullopt;
-        // TODO: what if a child die here, this will never get reduced
-        // ie. a single child can hold up the entire path up to root?
+    if (!force) {
+        for (NodeId cid : it->second.expected_children) {
+            if (!it->second.received.count(cid)) return std::nullopt;
+        }
     }
 
-    // merge and remove epoch once completed
     Tile merged = std::move(*it->second.local);
     if (merged.hops == 0) merged.hops = 1;
-    for (const auto& child : children) {
-        fold_left(merged, it->second.received.at(child.id));
+    for (const auto& [_, child_tile] : it->second.received) {
+        fold_left(merged, child_tile);
     }
     merged.id = m_local_id;
     m_epochs.erase(it);
@@ -139,20 +157,45 @@ void Aggregator::dispatch_flush(const std::optional<FlushResult>& res) {
 
 void Aggregator::recv_loop() {
     while (m_running) {
-        sockaddr_in pa{};
-        socklen_t   pl  = sizeof(pa);
-        int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
-        if (pfd < 0) break;
-        Socket::set_timeouts(pfd, 5000, 5000);
-        while (m_running) {
-            std::vector<uint8_t> frm;
-            if (!recv_framed(pfd, frm)) break;
-            Tile t;
-            if (decode_tile(frm.data(), frm.size(), t)) on_remote_tile(t.id, t);
-            SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, hops={})", t.id, t.seq,
-                           t.hops);
+        pollfd pfd_srv{.fd = m_srv.fd(), .events = POLLIN, .revents = 0};
+        int    ready = poll(&pfd_srv, 1, 50);
+        if (!m_running) break;
+
+        if (ready > 0 && (pfd_srv.revents & POLLIN)) {
+            sockaddr_in pa{};
+            socklen_t   pl  = sizeof(pa);
+            int         pfd = accept(m_srv.fd(), (sockaddr*)&pa, &pl);
+            if (pfd >= 0) {
+                Socket::set_timeouts(pfd, 2000, 2000);
+                std::vector<uint8_t> frm;
+                bool                 ok = recv_framed(pfd, frm);
+                ::close(pfd);
+                if (ok) {
+                    Tile t;
+                    if (decode_tile(frm.data(), frm.size(), t)) {
+                        SS_SERVER_INFO(m_local_id, "received tile from {} (seq={}, {}x{}@{},{})",
+                                       t.id, t.seq, t.w, t.h, t.x, t.y);
+                        on_remote_tile(t.id, t);
+                    }
+                }
+            }
         }
-        ::close(pfd);
+
+        // Flush any epoch whose TAG deadline expired (parent already has its own noisy render)
+        std::vector<FlushResult> expired;
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            auto                        now = Clock::now();
+            std::vector<SeqNum>         seqs;
+            for (const auto& [seq, ep] : m_epochs) {
+                if (ep.local.has_value() && now >= ep.deadline) seqs.push_back(seq);
+            }
+            for (SeqNum seq : seqs) {
+                if (auto res = try_flush_locked(seq, /*force=*/true))
+                    expired.push_back(std::move(*res));
+            }
+        }
+        for (const auto& res : expired) dispatch_flush(res);
     }
 }
 
@@ -166,14 +209,20 @@ void Aggregator::send_tile(const Endpoint& dst, const Tile& tile) {
 }
 
 void Aggregator::fold_left(Tile& a, const Tile& b) {
-    uint32_t wa    = a.hops > 0 ? a.hops : 1;
-    uint32_t wb    = b.hops > 0 ? b.hops : 1;
-    float    denom = (float)(wa + wb);
-    size_t   n     = std::min(a.pixels.size(), b.pixels.size());
-    for (size_t i = 0; i < n; ++i) {
-        a.pixels[i] = (a.pixels[i] * wa + b.pixels[i] * wb) / denom;
+    if (a.w == 0 || a.h == 0 || b.w == 0 || b.h == 0) return;
+    if (b.x < a.x || b.y < a.y || b.x + b.w > a.x + a.w || b.y + b.h > a.y + a.h) return;
+    size_t a_px = static_cast<size_t>(a.w) * a.h;
+    size_t b_px = static_cast<size_t>(b.w) * b.h;
+    if (a.pixels.size() != a_px * 4 || b.pixels.size() != b_px * 4) return;
+
+    for (uint32_t row = 0; row < b.h; ++row) {
+        for (uint32_t col = 0; col < b.w; ++col) {
+            float*       pa = &a.pixels[((b.y - a.y + row) * a.w + (b.x - a.x + col)) * 4];
+            const float* pb = &b.pixels[(row * b.w + col) * 4];
+            for (int c = 0; c < 4; ++c) pa[c] += pb[c];
+        }
     }
-    a.hops = wa + wb;
+    a.hops += std::max(1u, b.hops);
 }
 
 Endpoint Aggregator::tile_endpoint(const NodeInfo& info) {

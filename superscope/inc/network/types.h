@@ -52,17 +52,24 @@ struct OrbitalCoords {
 // camera field of view and sensor resolution
 struct CameraFOV {
     // horizontal field of view in degrees
-    double h_deg{60};
+    double h_deg{80};
 
     // vertical field of view in degrees
     double v_deg{45};
 
     // output tile width in pixels
-    uint32_t w{320};
+    uint32_t w{1024};
 
     // output tile height in pixels
-    uint32_t h{240};
+    uint32_t h{512};
 };
+
+// sub-rectangle of the full capture image assigned to a node
+struct TileRect {
+    uint32_t x{0}, y{0}, w{0}, h{0};
+};
+
+static constexpr uint32_t kMinTileSize = 16;
 
 // default udp port for discovery (This is shared)
 static constexpr uint16_t kDiscoveryPort   = 9000;
